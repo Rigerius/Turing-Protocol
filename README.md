@@ -1,2 +1,2 @@
-# Turing-Protokol
-Создание игры Turing Protokol для проектной деятельности
+# Turing-Protocol
+Создание игры Turing Protocol для проектной деятельности
