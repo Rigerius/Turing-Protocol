@@ -1,0 +1,46 @@
+<!-- title: Регистрация — Turing Protoсol -->
+<div class="auth-wrap">
+  <form class="form" id="register-form" novalidate>
+    <h1>Регистрация</h1>
+
+    <label>Имя
+      <input type="text" name="username" required minlength="3" autocomplete="username">
+    </label>
+    <label>Почта
+      <input type="email" name="email" required autocomplete="email">
+    </label>
+    <label>Пароль
+      <input type="password" name="password" required minlength="8" autocomplete="new-password">
+    </label>
+    <label>Повторите пароль
+      <input type="password" name="password2" required autocomplete="new-password">
+    </label>
+
+    <!-- Код подтверждения почты. Пока не используется, подключить после реализации на сервере -->
+    <label>Код из письма
+      <input type="text" name="code" inputmode="numeric" maxlength="6" placeholder="Пока не требуется">
+    </label>
+
+    <p class="error" id="error"></p>
+    <button class="btn" type="submit">Зарегистрироваться</button>
+    <p class="hint">Уже есть аккаунт? <a href="login.html">Войти</a></p>
+  </form>
+</div>
+
+<script>
+  document.getElementById("register-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const error = document.getElementById("error");
+
+    if (f.username.value.trim().length < 3) return (error.textContent = "Имя должно быть не короче 3 символов");
+    if (!f.email.validity.valid) return (error.textContent = "Введите корректную почту");
+    if (f.password.value.length < 8) return (error.textContent = "Пароль должен быть не короче 8 символов");
+    if (f.password.value !== f.password2.value) return (error.textContent = "Пароли не совпадают");
+
+    error.textContent = "";
+    // TODO: отправить данные на сервер (fetch POST /api/register)
+    console.log("Регистрация:", { username: f.username.value, email: f.email.value });
+    alert("Регистрация пока не подключена к серверу");
+  });
+</script>

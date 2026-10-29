@@ -1,0 +1,13 @@
+<!-- title: Игра — Turing Protoсol -->
+<main class="game-area">
+  <!-- Игровое поле. Пока просто белый прямоугольник, позже здесь будет отрисовка карты -->
+  <canvas id="game" width="960" height="540"></canvas>
+</main>
+
+<script>
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  // TODO: отрисовка карты, персонажей и обработка управления
+</script>

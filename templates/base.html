@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Turing Protocol{% endblock %}</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Шапка: общая для всех страниц -->
+  <header class="header">
+    <a class="logo" href="index.html">Turing Protocol</a>
+
+    <!-- Меню для гостя -->
+    <nav class="nav" data-auth="guest">
+      <a href="login.html">Войти</a>
+      <a class="btn btn-outline" href="register.html">Регистрация</a>
+    </nav>
+
+    <!-- Меню для зарегистрированного пользователя -->
+    <nav class="nav" data-auth="user" hidden>
+      <span>Привет, <b data-username></b></span>
+      <a href="game.html">Играть</a>
+      <a href="#">Профиль</a>
+      <a href="#">Статистика</a>
+      <a href="#">Настройки</a>
+      <a href="#">Выйти</a>
+    </nav>
+  </header>
+
+  <!-- Сюда подставляется содержимое страницы -->
+  {% block content %}{% endblock %}
+
+  <!-- Низ страницы: общий для всех страниц -->
+  <footer class="footer">Turing Protocol &copy; 2026</footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
