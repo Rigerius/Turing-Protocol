@@ -1,29 +1,35 @@
-<!-- title: Turing Protoсol -->
+{% extends "base.html" %}
+
+{% block title %}Turing Protocol{% endblock %}
+
+{% block content %}
 <style>
   body {
     background:
       linear-gradient(rgba(15, 20, 25, 0.65), rgba(15, 20, 25, 0.65)),
-      url("bg.jpg") center / cover no-repeat fixed;
+      url("static/bg.jpg") center / cover no-repeat fixed;
   }
 </style>
 <main class="main">
   <section class="hero">
     <h1>Turing Protoсol</h1>
     <p>
-      Многопользовательская игра на выживание в закрытой лаборатории.
-      Среди вас прячутся ИИ-агенты. Переживите 3 дня и 3 ночи,
-      найдите выход и вычислите предателей.
+      Интерактивная игра про выживание в запертой лаборатории.
+      Вычислите всех ИИ-агентов среди вашей команды, выберитесь наружу и
+      проведите своё время в размышлениях, напряжении, подозрениях и общении в чате!
     </p>
 
-    <div class="actions" data-auth="guest">
-      <a class="btn btn-big" href="register.html">Создать аккаунт</a>
-      <a class="btn btn-big btn-outline" href="login.html">Войти</a>
-    </div>
-
-    <div class="actions" data-auth="user" hidden>
-      <a class="btn btn-big" href="game.html">Играть</a>
-      <a class="btn btn-big btn-outline" href="#">Моя статистика</a>
-    </div>
+    {% if user %}
+      <div class="actions">
+        <a class="btn btn-big" href="/game">Играть</a>
+        <a class="btn btn-big btn-outline" href="#">Моя статистика</a>
+      </div>
+    {% else %}
+      <div class="actions">
+        <a class="btn btn-big" href="/register">Создать аккаунт</a>
+        <a class="btn btn-big btn-outline" href="/login">Войти</a>
+      </div>
+    {% endif %}
   </section>
 
   <section class="cards">
@@ -41,3 +47,4 @@
     </div>
   </section>
 </main>
+{% endblock %}

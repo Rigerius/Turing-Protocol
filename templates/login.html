@@ -1,33 +1,23 @@
-<!-- title: Вход — Turing Protoсol -->
+{% extends "base.html" %}
+{% block title %}Вход — Turing Protocol{% endblock %}
+
+{% block content %}
 <div class="auth-wrap">
-  <form class="form" id="login-form" novalidate>
+  <form class="form" method="post" action="/login">
     <h1>Вход</h1>
 
-    <label>Почта
-      <input type="email" name="email" required autocomplete="email">
+    <label>Имя пользователя
+      <input type="text" name="username" required autocomplete="username"
+             value="{{ username or '' }}">
     </label>
     <label>Пароль
       <input type="password" name="password" required autocomplete="current-password">
     </label>
 
-    <p class="error" id="error"></p>
+    {% if error %}<p class="error">{{ error }}</p>{% endif %}
+
     <button class="btn" type="submit">Войти</button>
-    <p class="hint">Нет аккаунта? <a href="register.html">Зарегистрироваться</a></p>
+    <p class="hint">Нет аккаунта? <a href="/register">Зарегистрироваться</a></p>
   </form>
 </div>
-
-<script>
-  document.getElementById("login-form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const f = e.target;
-    const error = document.getElementById("error");
-
-    if (!f.email.validity.valid) return (error.textContent = "Введите корректную почту");
-    if (!f.password.value) return (error.textContent = "Введите пароль");
-
-    error.textContent = "";
-    // TODO: отправить данные на сервер (fetch POST /api/login)
-    console.log("Вход:", { email: f.email.value });
-    alert("Авторизация пока не подключена к серверу");
-  });
-</script>
+{% endblock %}

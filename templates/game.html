@@ -1,13 +1,30 @@
-<!-- title: Игра — Turing Protoсol -->
+{% extends "base.html" %}
+
+{% block title %}Игра — Turing Protocol{% endblock %}
+
+{% block content %}
+<style>
+  .game-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  #status {
+    font-family: "Consolas", "Courier New", monospace;
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+</style>
+
+<div class="game-bar">
+  <a href="/" class="btn btn--ghost">← на главную</a>
+  <span id="status">Подключение…</span>
+</div>
+
 <main class="game-area">
-  <!-- Игровое поле. Пока просто белый прямоугольник, позже здесь будет отрисовка карты -->
-  <canvas id="game" width="960" height="540"></canvas>
+  <canvas id="field" width="960" height="540"></canvas>
 </main>
 
-<script>
-  const canvas = document.getElementById("game");
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  // TODO: отрисовка карты, персонажей и обработка управления
-</script>
+<script src="/static/game.js"></script>
+{% endblock %}
