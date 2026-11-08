@@ -221,6 +221,12 @@ function buildMinimap() {
         }
     }
 
+    buffer.explored = document.createElement("canvas");
+    buffer.explored.width = width;
+    buffer.explored.height = height;
+    buffer.visible = document.createElement("canvas");
+    buffer.visible.width = width;
+    buffer.visible.height = height;
     minimapCache = buffer;
     minimapSource = mapData;
     return true;
@@ -240,6 +246,21 @@ function drawMinimap() {
     const mapHeight = mapData.height * mapData.tileheight;
     const scaleX = width / mapWidth;
     const scaleY = height / mapHeight;
+    const me = view.get(myId) ?? players.find(p => p.id === myId);
+    const exploredCtx = minimapCache.explored.getContext("2d");
+
+    if (me) {
+        exploredCtx.fillStyle = "#fff";
+        exploredCtx.fillRect(camX * scaleX, camY * scaleY,
+        (VIEW_W / ZOOM) * scaleX, (VIEW_H / ZOOM) * scaleY);
+    }
+
+    const visibleCtx = minimapCache.visible.getContext("2d");
+    visibleCtx.clearRect(0, 0, width, height);
+    visibleCtx.drawImage(minimapCache, 0, 0);
+    visibleCtx.globalCompositeOperation = "destination-in";
+    visibleCtx.drawImage(minimapCache.explored, 0, 0);
+    visibleCtx.globalCompositeOperation = "source-over";
 
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -247,17 +268,13 @@ function drawMinimap() {
     ctx.globalCompositeOperation = "source-over";
     ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
     ctx.fillRect(x - 5, y - 5, width + 10, height + 10);
-    ctx.drawImage(minimapCache, x, y);
+    ctx.fillStyle = "#101215";
+    ctx.fillRect(x, y, width, height);
+    ctx.drawImage(minimapCache.visible, x, y);
     ctx.save();
     ctx.beginPath();
     ctx.rect(x, y, width, height);
     ctx.clip();
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x + camX * scaleX, y + camY * scaleY,
-    (VIEW_W / ZOOM) * scaleX, (VIEW_H / ZOOM) * scaleY);
-
-    const me = view.get(myId) ?? players.find(p => p.id === myId);
 
     if (me) {
         const playerX = x + me.x * scaleX;
@@ -332,7 +349,6 @@ function drawWorldBorder() {
 
 const VISION_RADIUS = 200;
 const FOG_COLOR = "rgba(65, 65, 65, 0.9)";
-
 function getVisionCircle() {
     const me = view.get(myId);
     if (!me) return null;
@@ -359,6 +375,7 @@ function drawFog(circle) {
     ctx.moveTo(circle.x + circle.radius, circle.y);
     ctx.arc(circle.x, circle.y, circle.radius, 0, Math.PI * 2);
     ctx.fill("evenodd");
+
     ctx.restore();
 }
 
@@ -383,16 +400,16 @@ function draw() {
     updateRenderedPlayers();
     updateCamera();
 
-    // 1. Очищаем экран (цвет фона)
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = "#e5e7eb";
-    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-
-    ctx.scale(ZOOM, ZOOM);
-
-    // 2. Рисуем карту (если загрузилась)
-    drawMap();
+    // 1. Очищаем экран
     const vision = getVisionCircle();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#e5e7eb";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // 2. Рисуем карту без сохранения исследования основного поля
+    ctx.setTransform(ZOOM, 0, 0, ZOOM, 0, 0);
+    drawMap();
     drawFog(vision);
 
     ctx.save();
@@ -412,13 +429,6 @@ function draw() {
     for (const p of players) {
         const v = view.get(p.id);
         if (!v) continue;
-
-        v.x += (p.x - v.x) * 0.35;
-        v.y += (p.y - v.y) * 0.35;
-
-        if (Math.abs(p.x - v.x) > 0.1 || Math.abs(p.y - v.y) > 0.1) {
-            v.angle = Math.atan2(p.y - v.y, p.x - v.x);
-        }
 
         const sx = v.x - camX;
         const sy = v.y - camY;
