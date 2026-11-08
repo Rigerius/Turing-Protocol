@@ -1,35 +1,64 @@
-version: '3.8'
+name: turing-protocol
 
 services:
   db:
     image: postgres:15-alpine
     container_name: turing_postgres
+
     environment:
       POSTGRES_USER: turing
       POSTGRES_PASSWORD: turing_pass
       POSTGRES_DB: turing_db
+
     ports:
       - "5432:5432"
+
     volumes:
       - postgres_data:/var/lib/postgresql/data
+
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U turing -d turing_db"]
       interval: 5s
       timeout: 5s
       retries: 5
+      start_period: 10s
 
   web:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
+
     container_name: turing_app
+
+    working_dir: /app
+
     ports:
       - "8000:8000"
+
+    environment:
+      DATABASE_URL: postgresql+psycopg://turing:turing_pass@db:5432/turing_db
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      WATCHFILES_FORCE_POLLING: "true"
+
+    volumes:
+      - .:/app
+
     depends_on:
       db:
         condition: service_healthy
-    environment:
-      DATABASE_URL: postgresql+psycopg://turing:turing_pass@db:5432/turing_db
-    volumes:
-      - ./static:/app/static
+
+    command:
+      - uvicorn
+      - app:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --reload
+      - --reload-dir
+      - /app
 
 volumes:
   postgres_data:
+    name: turing-protocol_postgres_data

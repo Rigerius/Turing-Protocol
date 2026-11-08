@@ -65,9 +65,19 @@ function connect() {
         const msg = JSON.parse(event.data);
 
         if (msg.type === "hello") {
-            camX = msg.x - (VIEW_W / ZOOM) / 2;
-            camY = msg.y - (VIEW_H / ZOOM) / 2;
+            myId = msg.id;
+
+            if (msg.world) {
+                world = msg.world;
+            }
+
+            const visibleW = VIEW_W / ZOOM;
+            const visibleH = VIEW_H / ZOOM;
+            camX = Math.max(0, Math.min(Math.max(0, world.width - visibleW), msg.x - visibleW / 2));
+            camY = Math.max(0, Math.min(Math.max(0, world.height - visibleH), msg.y - visibleH / 2));
+
             camInit = true;
+            lastSent = "";
             view.clear();
         } else if (msg.type === "state") {
             players = msg.players;
@@ -158,16 +168,14 @@ function updateCamera() {
     if (!me) return;
     const visibleW = VIEW_W / ZOOM;
     const visibleH = VIEW_H / ZOOM;
-
-    const targetX = me.x - visibleW / 2;
-    const targetY = me.y - visibleH / 2;
-
+    const maxCamX = Math.max(0, world.width - visibleW);
+    const maxCamY = Math.max(0, world.height - visibleH);
+    const targetX = Math.max(0, Math.min(maxCamX, me.x - visibleW / 2));
+    const targetY = Math.max(0, Math.min(maxCamY, me.y - visibleH / 2));
     camX += (targetX - camX) * 0.15;
     camY += (targetY - camY) * 0.15;
-
-    // Ограничиваем камеру краями мира
-    camX = Math.max(0, Math.min(world.width - visibleW, camX));
-    camY = Math.max(0, Math.min(world.height - visibleH, camY));
+    camX = Math.max(0, Math.min(maxCamX, camX));
+    camY = Math.max(0, Math.min(maxCamY, camY));
 }
 
 // ---------- Отрисовка ----------
@@ -186,10 +194,12 @@ function drawMap() {
     const columns = mapData.tilesets[0].columns || Math.floor((tilesetImg.width - 2 * margin + spacing) / (t + spacing));
     const tileCols = columns;
 
-    const startCol = Math.floor(camX / t);
-    const startRow = Math.floor(camY / t);
-    const endCol = Math.ceil((camX + VIEW_W) / t);
-    const endRow = Math.ceil((camY + VIEW_H) / t);
+    const visibleW = VIEW_W / ZOOM;
+    const visibleH = VIEW_H / ZOOM;
+    const startCol = Math.max(0, Math.floor(camX / t));
+    const startRow = Math.max(0, Math.floor(camY / t));
+    const endCol = Math.min(mapData.width, Math.ceil((camX + visibleW) / t));
+    const endRow = Math.min(mapData.height, Math.ceil((camY + visibleH) / t));
 
     for (const layer of mapData.layers) {
         if (layer.type !== "tilelayer" || !layer.visible) continue;
