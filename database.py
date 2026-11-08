@@ -1,8 +1,12 @@
 from sqlalchemy.orm import declarative_base, sessionmaker
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine.url import make_url
+import os
 
-DATABASE_URL = "postgresql+psycopg://turing:turing_pass@localhost:5432/turing_db"
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql+psycopg://turing:turing_pass@localhost:5432/turing_db"
+)
 
 def ensure_database_exists():
     url = make_url(DATABASE_URL)

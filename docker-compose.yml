@@ -1,0 +1,37 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: turing_postgres
+    environment:
+      POSTGRES_USER: turing
+      POSTGRES_PASSWORD: turing_pass
+      POSTGRES_DB: turing_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U turing -d turing_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build: .
+    container_name: turing_app
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # ВАЖНО: Переопределяем DATABASE_URL, чтобы он смотрел на контейнер 'db'
+      # В вашем database.py сейчас захардкожен localhost, это нужно исправить.
+      DATABASE_URL: postgresql+psycopg://turing:turing_pass@db:5432/turing_db
+    volumes:
+      - ./static:/app/static
+
+volumes:
+  postgres_data:
