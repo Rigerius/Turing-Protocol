@@ -75,7 +75,7 @@ next_id = 1
 
 def spawn_position():
     cx, cy = WIDTH / 2, HEIGHT / 2
-    res = (cx, cy)
+    res = (cx - 50, cy)
     return res
 
 
