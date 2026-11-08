@@ -187,10 +187,102 @@ function updateCamera() {
 }
 
 // ---------- Отрисовка ----------
+const MINIMAP_WIDTH = 200;
+const MINIMAP_MARGIN = 16;
+let minimapCache = null;
+let minimapSource = null;
+
+function buildMinimap() {
+    if (!mapData) return false;
+    const walls = mapData.layers.find(layer => layer.type === "tilelayer" && layer.name === "walls");
+    if (!walls) return false;
+
+    const mapWidth = mapData.width * mapData.tilewidth;
+    const mapHeight = mapData.height * mapData.tileheight;
+    const width = MINIMAP_WIDTH;
+    const height = Math.max(1, Math.round(width * mapHeight / mapWidth));
+    const buffer = document.createElement("canvas");
+    buffer.width = width;
+    buffer.height = height;
+    const miniCtx = buffer.getContext("2d");
+    miniCtx.fillStyle = "#20252b";
+    miniCtx.fillRect(0, 0, width, height);
+    miniCtx.fillStyle = "#939aa3";
+
+    for (let row = 0; row < mapData.height; row++) {
+        for (let col = 0; col < mapData.width; col++) {
+            const index = row * mapData.width + col;
+            if (!walls.data[index]) continue;
+            const left = Math.floor(col * width / mapData.width);
+            const right = Math.ceil((col + 1) * width / mapData.width);
+            const top = Math.floor(row * height / mapData.height);
+            const bottom = Math.ceil((row + 1) * height / mapData.height);
+            miniCtx.fillRect(left, top, right - left, bottom - top);
+        }
+    }
+
+    minimapCache = buffer;
+    minimapSource = mapData;
+    return true;
+}
+
+function drawMinimap() {
+    if (!mapData) return;
+    if (!minimapCache || minimapSource !== mapData) {
+        if (!buildMinimap()) return;
+    }
+
+    const width = minimapCache.width;
+    const height = minimapCache.height;
+    const x = canvas.width - width - MINIMAP_MARGIN;
+    const y = canvas.height - height - MINIMAP_MARGIN;
+    const mapWidth = mapData.width * mapData.tilewidth;
+    const mapHeight = mapData.height * mapData.tileheight;
+    const scaleX = width / mapWidth;
+    const scaleY = height / mapHeight;
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
+    ctx.fillRect(x - 5, y - 5, width + 10, height + 10);
+    ctx.drawImage(minimapCache, x, y);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, width, height);
+    ctx.clip();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + camX * scaleX, y + camY * scaleY,
+    (VIEW_W / ZOOM) * scaleX, (VIEW_H / ZOOM) * scaleY);
+
+    const me = view.get(myId) ?? players.find(p => p.id === myId);
+
+    if (me) {
+        const playerX = x + me.x * scaleX;
+        const playerY = y + me.y * scaleY;
+
+        ctx.beginPath();
+        ctx.arc(playerX, playerY, 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = "#4ade80";
+        ctx.fill();
+        ctx.strokeStyle = "#101510";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+    }
+
+    ctx.restore();
+    ctx.strokeStyle = "#c1c7d0";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, width, height);
+    ctx.restore();
+}
+
 function drawMap() {
     if (!mapData || !tilesetImg.complete) return;
 
-    const t = mapData.tilewidth; // 32
+    const t = mapData.tilewidth;
     const margin = 0;
     const spacing = 2;
     const columns = mapData.tilesets[0].columns || Math.floor((tilesetImg.width - 2 * margin + spacing) / (t + spacing));
@@ -354,6 +446,7 @@ function draw() {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
 
     drawWorldBorder();
+    drawMinimap();
     requestAnimationFrame(draw);
 }
 
