@@ -27,11 +27,9 @@ services:
       db:
         condition: service_healthy
     environment:
-      # ВАЖНО: Переопределяем DATABASE_URL, чтобы он смотрел на контейнер 'db'
-      # В вашем database.py сейчас захардкожен localhost, это нужно исправить.
       DATABASE_URL: postgresql+psycopg://turing:turing_pass@db:5432/turing_db
     volumes:
-      - ./static:/app/static
+      - ./static:/app
 
 volumes:
   postgres_data:

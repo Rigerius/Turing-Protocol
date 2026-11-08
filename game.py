@@ -152,6 +152,8 @@ def setup_game(app: FastAPI):
         await ws.send_json({
             "type": "hello",
             "id": player.id,
+            "x": player.x,
+            "y": player.y,
             "world": {"width": WIDTH, "height": HEIGHT, "radius": RADIUS},
         })
 

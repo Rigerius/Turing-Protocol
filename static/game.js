@@ -65,10 +65,10 @@ function connect() {
         const msg = JSON.parse(event.data);
 
         if (msg.type === "hello") {
-            myId = msg.id;
-            world = msg.world;
-            camInit = false;
-            fit();
+            camX = msg.x - (VIEW_W / ZOOM) / 2;
+            camY = msg.y - (VIEW_H / ZOOM) / 2;
+            camInit = true;
+            view.clear();
         } else if (msg.type === "state") {
             players = msg.players;
             const alive = new Set(players.map(p => p.id));
