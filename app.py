@@ -10,10 +10,9 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import models
-from .database import Base, engine, get_db
-from .game import game_loop, setup_game
-from .models import User
+from database import Base, engine, get_db
+from game import game_loop, setup_game
+from models import User
 
 
 @asynccontextmanager
