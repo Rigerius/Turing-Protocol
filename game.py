@@ -149,26 +149,36 @@ def setup_game(app: FastAPI):
         next_id += 1
         players[player.id] = player
 
-        await ws.send_json({
-            "type": "hello",
-            "id": player.id,
-            "x": player.x,
-            "y": player.y,
-            "world": {"width": WIDTH, "height": HEIGHT, "radius": RADIUS},
-        })
-
         try:
+            await ws.send_json({
+                "type": "hello",
+                "id": player.id,
+                "x": player.x,
+                "y": player.y,
+                "world": {
+                    "width": WIDTH,
+                    "height": HEIGHT,
+                    "radius": RADIUS,
+                },
+            })
+
             while True:
                 try:
-                    data = await asyncio.wait_for(ws.receive_json(), timeout=15.0)
-                except asyncio.TimeoutError:
-                    break
+                    data = await ws.receive_json()
                 except ValueError:
                     continue
+                if not isinstance(data, dict):
+                    continue
+
                 player.dx, player.dy = _read_input(data)
-        except Exception:
+
+        except WebSocketDisconnect:
             pass
+        except Exception as e:
+            print(e)
         finally:
+            player.dx = 0.0
+            player.dy = 0.0
             players.pop(player.id, None)
             try:
                 await ws.close()

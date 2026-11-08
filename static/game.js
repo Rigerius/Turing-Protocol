@@ -78,6 +78,7 @@ function connect() {
 
             camInit = true;
             lastSent = "";
+            lastInputSentAt = 0;
             view.clear();
         } else if (msg.type === "state") {
             players = msg.players;
@@ -135,6 +136,7 @@ window.addEventListener("pointercancel", () => { pointer = null; });
 
 // ---------- Ввод на сервер ----------
 let lastSent = "";
+let lastInputSentAt = 0;
 function computeInput() {
     let dx = 0, dy = 0;
     if (keys.has("ArrowLeft")  || keys.has("KeyA")) dx -= 1;
@@ -154,17 +156,23 @@ function computeInput() {
 }
 
 function sendInput() {
-    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+        return;
+    }
+
+    const now = performance.now();
     const text = JSON.stringify(computeInput());
-    if (text !== lastSent) {
+
+    if (text !== lastSent || now - lastInputSentAt >= 1000) {
         socket.send(text);
         lastSent = text;
+        lastInputSentAt = now;
     }
 }
 
 // ---------- Камера ----------
 function updateCamera() {
-    const me = players.find(p => p.id === myId);
+    const me = view.get(myId);
     if (!me) return;
     const visibleW = VIEW_W / ZOOM;
     const visibleH = VIEW_H / ZOOM;
@@ -183,17 +191,10 @@ function drawMap() {
     if (!mapData || !tilesetImg.complete) return;
 
     const t = mapData.tilewidth; // 32
-
-    // Жестко задаем отступы, так как у вас 2 пикселя между тайлами
     const margin = 0;
     const spacing = 2;
-
-    // Вычисляем, сколько тайлов в ширину в вашей картинке.
-    // Формула: (ширина картинки - 2*margin + spacing) / (t + spacing)
-    // Если в JSON есть точное число колонок, берем его.
     const columns = mapData.tilesets[0].columns || Math.floor((tilesetImg.width - 2 * margin + spacing) / (t + spacing));
     const tileCols = columns;
-
     const visibleW = VIEW_W / ZOOM;
     const visibleH = VIEW_H / ZOOM;
     const startCol = Math.max(0, Math.floor(camX / t));
@@ -237,8 +238,57 @@ function drawWorldBorder() {
     if (camY + VIEW_H >= world.height - 0.5) { ctx.beginPath(); ctx.moveTo(0, VIEW_H - 0.5); ctx.lineTo(VIEW_W, VIEW_H - 0.5); ctx.stroke(); }
 }
 
+const VISION_RADIUS = 200;
+const FOG_COLOR = "rgba(65, 65, 65, 0.9)";
+
+function getVisionCircle() {
+    const me = view.get(myId);
+    if (!me) return null;
+    return {
+        x: (me.x - camX) * ZOOM,
+        y: (me.y - camY) * ZOOM,
+        radius: VISION_RADIUS * ZOOM,
+    };
+}
+
+function drawFog(circle) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = FOG_COLOR;
+
+    if (!circle) {
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
+        return;
+    }
+
+    ctx.beginPath();
+    ctx.rect(0, 0, canvas.width, canvas.height);
+    ctx.moveTo(circle.x + circle.radius, circle.y);
+    ctx.arc(circle.x, circle.y, circle.radius, 0, Math.PI * 2);
+    ctx.fill("evenodd");
+    ctx.restore();
+}
+
+function updateRenderedPlayers() {
+    for (const p of players) {
+        let v = view.get(p.id);
+
+        if (!v) {
+            v = {x: p.x, y: p.y, angle: 0};
+            view.set(p.id, v);
+        }
+        v.x += (p.x - v.x) * 0.35;
+        v.y += (p.y - v.y) * 0.35;
+        if (Math.abs(p.x - v.x) > 0.1 || Math.abs(p.y - v.y) > 0.1) {
+            v.angle = Math.atan2(p.y - v.y, p.x - v.x);
+        }
+    }
+}
+
 function draw() {
     sendInput();
+    updateRenderedPlayers();
     updateCamera();
 
     // 1. Очищаем экран (цвет фона)
@@ -250,11 +300,26 @@ function draw() {
 
     // 2. Рисуем карту (если загрузилась)
     drawMap();
+    const vision = getVisionCircle();
+    drawFog(vision);
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.beginPath();
+
+    if (vision) {
+        ctx.arc(vision.x, vision.y, vision.radius, 0, Math.PI * 2);
+    } else {
+        ctx.rect(0, 0, 0, 0);
+    }
+
+    ctx.clip();
+    ctx.setTransform(ZOOM, 0, 0, ZOOM, 0, 0);
 
     // 3. Рисуем игроков
     for (const p of players) {
-        let v = view.get(p.id);
-        if (!v) { v = { x: p.x, y: p.y, angle: 0 }; view.set(p.id, v); }
+        const v = view.get(p.id);
+        if (!v) continue;
 
         v.x += (p.x - v.x) * 0.35;
         v.y += (p.y - v.y) * 0.35;
@@ -276,7 +341,6 @@ function draw() {
             const size = 32;
             ctx.drawImage(playerImg, -size / 2, -size / 2, size, size);
         } else {
-            // Синяя заглушка
             ctx.beginPath();
             ctx.arc(0, 0, world.radius, 0, Math.PI * 2);
             ctx.fillStyle = "#3b82f6";
@@ -286,6 +350,7 @@ function draw() {
         ctx.restore();
     }
 
+    ctx.restore();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
 
     drawWorldBorder();
