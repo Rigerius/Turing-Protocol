@@ -29,7 +29,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://turing:turing_pass@db:5432/turing_db
     volumes:
-      - .:/app
+      - ./static:/app/static
 
 volumes:
   postgres_data:
