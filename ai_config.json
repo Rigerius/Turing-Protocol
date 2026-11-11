@@ -1,0 +1,6 @@
+{
+  "base_url": "http://127.0.0.1:11434",
+  "model": "qwen3:1.7b",
+  "timeout": 30,
+  "prefetch_delay": 0.2
+}
