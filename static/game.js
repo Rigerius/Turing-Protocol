@@ -8,24 +8,49 @@ playerImg.src = "/static/player.png";
 let imgLoaded = false;
 playerImg.onload = () => { imgLoaded = true; };
 
-// --- Загрузка карты и тайлсета ---
+// --- Загрузка карты и сборка атласа ---
 let mapData = null;
-const tilesetImg = new Image();
-tilesetImg.src = "/static/atlas.png";
+let tilesetReady = false;
+const tilesetImg = document.createElement("canvas");
 
-// Загружаем карту
-fetch("/static/map_1.json")
-    .then(res => res.json())
-    .then(data => {
-        mapData = data;
-        console.log("Карта загружена:", mapData);
-    })
-    .catch(err => console.error("Ошибка загрузки карты:", err));
+async function loadMap() {
+    const response = await fetch("/static/map_2.json");
+    if (!response.ok) throw new Error("Не удалось загрузить карту");
+
+    const data = await response.json();
+    const tileset = data.tilesets[0];
+    const columns = 6;
+    const count = Math.max(...tileset.tiles.map(tile => tile.id)) + 1;
+
+    tilesetImg.width = columns * tileset.tilewidth;
+    tilesetImg.height = Math.ceil(count / columns) * tileset.tileheight;
+
+    const atlasCtx = tilesetImg.getContext("2d");
+
+    await Promise.all(tileset.tiles.map(async tile => {
+        const img = new Image();
+        const filename = tile.image.split("/").pop();
+
+        img.src = "/static/tiles/" + encodeURIComponent(filename);
+        await img.decode();
+
+        atlasCtx.drawImage(img,
+            (tile.id % columns) * tileset.tilewidth,
+            Math.floor(tile.id / columns) * tileset.tileheight
+        );
+    }));
+
+    tileset.columns = columns;
+    mapData = data;
+    tilesetReady = true;
+}
+
+loadMap().catch(console.error);
 
 const VIEW_W = canvas.width;
 const VIEW_H = canvas.height;
 
-let world = { width: 5120, height: 3840, radius: 20 };
+let world = { width: 1280, height: 1280, radius: 16 };
 let myId = null;
 let players = [];
 const view = new Map();
@@ -297,11 +322,11 @@ function drawMinimap() {
 }
 
 function drawMap() {
-    if (!mapData || !tilesetImg.complete) return;
+    if (!mapData || !tilesetReady) return;
 
     const t = mapData.tilewidth;
     const margin = 0;
-    const spacing = 2;
+    const spacing = 0;
     const columns = mapData.tilesets[0].columns || Math.floor((tilesetImg.width - 2 * margin + spacing) / (t + spacing));
     const tileCols = columns;
     const visibleW = VIEW_W / ZOOM;
@@ -319,20 +344,31 @@ function drawMap() {
                 if (r < 0 || r >= mapData.height || c < 0 || c >= mapData.width) continue;
 
                 const index = r * mapData.width + c;
-                const gid = layer.data[index];
+                const rawGid = layer.data[index] >>> 0;
+                const gid = rawGid & 0x0fffffff;
                 if (!gid) continue;
 
-                const tileIndex = gid - 1;
+                const tileIndex = gid - mapData.tilesets[0].firstgid;
                 const colInTileset = tileIndex % tileCols;
                 const rowInTileset = Math.floor(tileIndex / tileCols);
-
                 const sx = margin + colInTileset * (t + spacing);
                 const sy = margin + rowInTileset * (t + spacing);
-
                 const dx = c * t - camX;
                 const dy = r * t - camY;
+                const flipH = (rawGid & 0x80000000) !== 0;
+                const flipV = (rawGid & 0x40000000) !== 0;
+                const flipD = (rawGid & 0x20000000) !== 0;
+                ctx.save();
+                ctx.translate(dx, dy);
+                ctx.scale(t, t);
+                ctx.transform(flipH ? -1 : 1, 0, 0, flipV ? -1 : 1, flipH ? 1 : 0, flipV ? 1 : 0);
 
-                ctx.drawImage(tilesetImg, sx, sy, t, t, dx, dy, t + 1, t + 1);
+                if (flipD) {
+                    ctx.transform(0, 1, 1, 0, 0, 0);
+                }
+
+                ctx.drawImage(tilesetImg, sx, sy, t, t, 0, 0, 1, 1);
+                ctx.restore();
             }
         }
     }
