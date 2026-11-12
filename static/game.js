@@ -4,9 +4,8 @@ const statusEl = document.getElementById("status");
 
 // --- Загрузка спрайта игрока ---
 const playerImg = new Image();
-playerImg.src = "/static/player.png";
-let imgLoaded = false;
-playerImg.onload = () => { imgLoaded = true; };
+playerImg.onerror = () => { throw new Error("Не удалось загрузить персонажа"); };
+playerImg.src = "/static/scientist.png";
 
 // --- Загрузка карты и сборка атласа ---
 let mapData = null;
@@ -50,7 +49,7 @@ loadMap().catch(console.error);
 const VIEW_W = canvas.width;
 const VIEW_H = canvas.height;
 
-let world = { width: 1280, height: 1280, radius: 16 };
+let world = { width: 1280, height: 1280, hitbox: { width: 20, height: 8 } };
 let myId = null;
 let players = [];
 const view = new Map();
@@ -423,12 +422,42 @@ function updateRenderedPlayers() {
             v = {x: p.x, y: p.y, angle: 0};
             view.set(p.id, v);
         }
+        const oldX = v.x;
+        const oldY = v.y;
         v.x += (p.x - v.x) * 0.35;
         v.y += (p.y - v.y) * 0.35;
+        v.moving = Math.hypot(v.x - oldX, v.y - oldY) > 0.05;
         if (Math.abs(p.x - v.x) > 0.1 || Math.abs(p.y - v.y) > 0.1) {
             v.angle = Math.atan2(p.y - v.y, p.x - v.x);
         }
     }
+}
+
+function drawCharacter(p, v, timestamp) {
+    if (!playerImg.complete || playerImg.naturalWidth === 0) return;
+
+    ctx.save();
+    ctx.translate(v.x - camX, v.y - camY);
+
+    ctx.fillStyle = "rgba(0,0,0,.32)";
+    ctx.beginPath();
+    ctx.ellipse(0, -2, 14, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (p.id === myId) {
+        ctx.strokeStyle = "#63ffbb";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, -2, 17, 8, 0, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+
+    const frame = v.moving ? Math.floor(timestamp / 160) % 2 : 0;
+    ctx.imageSmoothingEnabled = false;
+
+    ctx.drawImage(playerImg, 0, frame * 64, 64, 64, -32, -61, 64, 64);
+
+    ctx.restore();
 }
 
 function draw() {
@@ -471,21 +500,7 @@ function draw() {
 
         if (sx < -50 || sx > VIEW_W + 50 || sy < -50 || sy > VIEW_H + 50) continue;
 
-        ctx.save();
-        ctx.translate(sx, sy);
-
-        if (imgLoaded) {
-            ctx.rotate(v.angle);
-            const size = 32;
-            ctx.drawImage(playerImg, -size / 2, -size / 2, size, size);
-        } else {
-            ctx.beginPath();
-            ctx.arc(0, 0, world.radius, 0, Math.PI * 2);
-            ctx.fillStyle = "#3b82f6";
-            ctx.fill();
-        }
-
-        ctx.restore();
+        drawCharacter(p, v, performance.now());
     }
 
     ctx.restore();

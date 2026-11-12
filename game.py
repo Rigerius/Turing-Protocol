@@ -11,7 +11,10 @@ logger = logging.getLogger("uvicorn.error")
 
 # Настройки игры
 WIDTH, HEIGHT = 1280, 1280
-RADIUS = 16
+PLAYER_HITBOX_WIDTH = 36
+PLAYER_HITBOX_HEIGHT = 10
+PLAYER_HALF_WIDTH = PLAYER_HITBOX_WIDTH / 2
+PLAYER_HALF_HEIGHT = PLAYER_HITBOX_HEIGHT / 2
 SPEED = 200
 TICK_RATE = 30
 VIEW_W, VIEW_H = 1024, 768
@@ -38,21 +41,36 @@ except Exception as e:
 
 
 # Проверка, что точка находится в пределах стены для коллизий
-def is_wall(x, y, radius):
+def is_wall(x, y):
+    left = x - PLAYER_HALF_WIDTH
+    right = x + PLAYER_HALF_WIDTH
+    top = y - PLAYER_HALF_HEIGHT
+    bottom = y + PLAYER_HALF_HEIGHT
+
+    if left < 0 or right > WIDTH or top < 0 or bottom > HEIGHT:
+        return True
+
     if not collision_map:
         return False
 
-    left_col = int((x - radius) // TILE_SIZE)
-    right_col = int((x + radius) // TILE_SIZE)
-    top_row = int((y - radius) // TILE_SIZE)
-    bottom_row = int((y + radius) // TILE_SIZE)
+    epsilon = 1e-6
+    left_col = math.floor(left / TILE_SIZE)
+    right_col = math.floor((right - epsilon) / TILE_SIZE)
+    top_row = math.floor(top / TILE_SIZE)
+    bottom_row = math.floor((bottom - epsilon) / TILE_SIZE)
 
-    for col in range(left_col, right_col + 1):
-        for row in range(top_row, bottom_row + 1):
-            if col < 0 or col >= collision_map["width"] or row < 0 or row >= collision_map["height"]:
+    for row in range(top_row, bottom_row + 1):
+        for col in range(left_col, right_col + 1):
+            if (
+                col < 0
+                or col >= collision_map["width"]
+                or row < 0
+                or row >= collision_map["height"]
+            ):
                 return True
 
             index = row * collision_map["width"] + col
+
             if collision_map["data"][index] != 0:
                 return True
 
@@ -165,15 +183,15 @@ async def game_loop():
             if room.started:
                 for p in current:
                     new_x = p.x + p.dx * SPEED * dt
-                    if not is_wall(new_x, p.y, RADIUS):
+                    if not is_wall(new_x, p.y):
                         p.x = new_x
 
                     new_y = p.y + p.dy * SPEED * dt
-                    if not is_wall(p.x, new_y, RADIUS):
+                    if not is_wall(p.x, new_y):
                         p.y = new_y
 
-                    p.x = min(max(p.x, RADIUS), WIDTH - RADIUS)
-                    p.y = min(max(p.y, RADIUS), HEIGHT - RADIUS)
+                    p.x = min(max(p.x, PLAYER_HALF_WIDTH), WIDTH - PLAYER_HALF_WIDTH)
+                    p.y = min(max(p.y, PLAYER_HALF_HEIGHT), HEIGHT - PLAYER_HALF_HEIGHT)
 
             state = {
                 "type": "state",
@@ -287,7 +305,14 @@ def setup_game(app: FastAPI):
                 "id": player.id,
                 "x": player.x,
                 "y": player.y,
-                "world": {"width": WIDTH, "height": HEIGHT, "radius": RADIUS},
+                "world": {
+                    "width": WIDTH,
+                    "height": HEIGHT,
+                    "hitbox": {
+                        "width": PLAYER_HITBOX_WIDTH,
+                        "height": PLAYER_HITBOX_HEIGHT,
+                    },
+                },
                 "match": room.info(),
             })
 
