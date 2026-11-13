@@ -102,11 +102,27 @@ a:hover { text-decoration: underline; }
 /* Страница игры */
 .game-page { align-items: center; }
 .game-bar { width: 100%; }
-.game-area { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.game-area {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+}
 #game {
   background: #fff;
   border-radius: 4px;
   max-width: 100%;
   height: auto;
 }
-
+#game-hud {
+    width: 100%;
+    max-width: 1024px;
+    justify-content: center;
+    text-align: center;
+}
+#game-hud > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}

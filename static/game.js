@@ -4,28 +4,54 @@ const statusEl = document.getElementById("status");
 
 // --- Загрузка спрайта игрока ---
 const playerImg = new Image();
-playerImg.src = "/static/player.png";
-let imgLoaded = false;
-playerImg.onload = () => { imgLoaded = true; };
+playerImg.onerror = () => { throw new Error("Не удалось загрузить персонажа"); };
+playerImg.src = "/static/scientist.png";
 
-// --- Загрузка карты и тайлсета ---
+// --- Загрузка карты и сборка атласа ---
 let mapData = null;
-const tilesetImg = new Image();
-tilesetImg.src = "/static/atlas.png";
+let tilesetReady = false;
+const tilesetImg = document.createElement("canvas");
 
-// Загружаем карту
-fetch("/static/map_1.json")
-    .then(res => res.json())
-    .then(data => {
-        mapData = data;
-        console.log("Карта загружена:", mapData);
-    })
-    .catch(err => console.error("Ошибка загрузки карты:", err));
+async function loadMap() {
+    const response = await fetch("/static/map_2.json");
+    if (!response.ok) throw new Error("Не удалось загрузить карту");
+
+    const data = await response.json();
+    const tileset = data.tilesets[0];
+    const columns = 6;
+    const count = Math.max(...tileset.tiles.map(tile => tile.id)) + 1;
+
+    tilesetImg.width = columns * tileset.tilewidth;
+    tilesetImg.height = Math.ceil(count / columns) * tileset.tileheight;
+
+    const atlasCtx = tilesetImg.getContext("2d");
+
+    await Promise.all(tileset.tiles.map(async tile => {
+        const img = new Image();
+        const filename = tile.image.split("/").pop();
+
+        img.src = "/static/tiles/" + encodeURIComponent(filename);
+        await img.decode();
+
+        atlasCtx.drawImage(img,
+            (tile.id % columns) * tileset.tilewidth,
+            Math.floor(tile.id / columns) * tileset.tileheight
+        );
+    }));
+
+    tileset.columns = columns;
+    mapData = data;
+    tilesetReady = true;
+}
+
+loadMap().catch(console.error);
 
 const VIEW_W = canvas.width;
 const VIEW_H = canvas.height;
 
-let world = { width: 5120, height: 3840, radius: 20 };
+let world = { width: 1280, height: 1280, hitbox: { width: 20, height: 8 } };
+let selfState = null;
+let matchState = null;
 let myId = null;
 let players = [];
 const view = new Map();
@@ -54,6 +80,39 @@ function fit() {
 }
 window.addEventListener("resize", fit);
 
+// ---------- Фаза, таймер и характеристики ----------
+const gameHud = document.createElement("div");
+gameHud.id = "game-hud";
+gameHud.style.cssText = "display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;padding:10px 0;";
+const phaseEl = document.createElement("span");
+const timerEl = document.createElement("span");
+const vitalsEl = document.createElement("span");
+const startGameButton = document.createElement("button");
+startGameButton.type = "button";
+startGameButton.className = "btn";
+startGameButton.textContent = "Начать партию";
+startGameButton.hidden = true;
+startGameButton.addEventListener("click", () => {
+    if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "start" }));
+    }
+});
+gameHud.append(phaseEl, timerEl, vitalsEl, startGameButton);
+canvas.before(gameHud);
+
+function updateGameHud() {
+    const m = matchState;
+    phaseEl.textContent = !m ? "" : m.status === "lobby"
+        ? "Лобби" : `${m.phase === "day" ? "День" : "Ночь"} ${m.day}`;
+    const remaining = Math.max(0, m?.remaining ?? 0);
+    timerEl.textContent = !m || m.status === "lobby" ? "--:--"
+        : `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`;
+    vitalsEl.textContent = selfState
+        ? `Здоровье: ${selfState.health} · Выносливость: ${selfState.stamina} · Скорость: ${Math.round(selfState.speed)} · Обзор: ${Math.round(selfState.vision)}`
+        : "";
+    startGameButton.hidden = !m || m.status !== "lobby" || m.host_id !== myId;
+}
+
 // ---------- Соединение ----------
 function connect() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -66,6 +125,9 @@ function connect() {
 
         if (msg.type === "hello") {
             myId = msg.id;
+      selfState = msg.self ?? null;
+      matchState = msg.match ?? null;
+      updateGameHud();
 
             if (msg.world) {
                 world = msg.world;
@@ -81,6 +143,9 @@ function connect() {
             lastInputSentAt = 0;
             view.clear();
         } else if (msg.type === "state") {
+      selfState = msg.self ?? null;
+      matchState = msg.match ?? null;
+      updateGameHud();
             players = msg.players;
             const alive = new Set(players.map(p => p.id));
             for (const id of view.keys()) if (!alive.has(id)) view.delete(id);
@@ -97,6 +162,9 @@ function connect() {
     };
 
     socket.onclose = () => {
+    selfState = null;
+    matchState = null;
+    updateGameHud();
         players = [];
         view.clear();
         if (!gameFull) {
@@ -297,11 +365,11 @@ function drawMinimap() {
 }
 
 function drawMap() {
-    if (!mapData || !tilesetImg.complete) return;
+    if (!mapData || !tilesetReady) return;
 
     const t = mapData.tilewidth;
     const margin = 0;
-    const spacing = 2;
+    const spacing = 0;
     const columns = mapData.tilesets[0].columns || Math.floor((tilesetImg.width - 2 * margin + spacing) / (t + spacing));
     const tileCols = columns;
     const visibleW = VIEW_W / ZOOM;
@@ -319,20 +387,31 @@ function drawMap() {
                 if (r < 0 || r >= mapData.height || c < 0 || c >= mapData.width) continue;
 
                 const index = r * mapData.width + c;
-                const gid = layer.data[index];
+                const rawGid = layer.data[index] >>> 0;
+                const gid = rawGid & 0x0fffffff;
                 if (!gid) continue;
 
-                const tileIndex = gid - 1;
+                const tileIndex = gid - mapData.tilesets[0].firstgid;
                 const colInTileset = tileIndex % tileCols;
                 const rowInTileset = Math.floor(tileIndex / tileCols);
-
                 const sx = margin + colInTileset * (t + spacing);
                 const sy = margin + rowInTileset * (t + spacing);
-
                 const dx = c * t - camX;
                 const dy = r * t - camY;
+                const flipH = (rawGid & 0x80000000) !== 0;
+                const flipV = (rawGid & 0x40000000) !== 0;
+                const flipD = (rawGid & 0x20000000) !== 0;
+                ctx.save();
+                ctx.translate(dx, dy);
+                ctx.scale(t, t);
+                ctx.transform(flipH ? -1 : 1, 0, 0, flipV ? -1 : 1, flipH ? 1 : 0, flipV ? 1 : 0);
 
-                ctx.drawImage(tilesetImg, sx, sy, t, t, dx, dy, t + 1, t + 1);
+                if (flipD) {
+                    ctx.transform(0, 1, 1, 0, 0, 0);
+                }
+
+                ctx.drawImage(tilesetImg, sx, sy, t, t, 0, 0, 1, 1);
+                ctx.restore();
             }
         }
     }
@@ -347,7 +426,7 @@ function drawWorldBorder() {
     if (camY + VIEW_H >= world.height - 0.5) { ctx.beginPath(); ctx.moveTo(0, VIEW_H - 0.5); ctx.lineTo(VIEW_W, VIEW_H - 0.5); ctx.stroke(); }
 }
 
-const VISION_RADIUS = 200;
+const VISION_RADIUS = 240;
 const FOG_COLOR = "rgba(65, 65, 65, 0.9)";
 function getVisionCircle() {
     const me = view.get(myId);
@@ -355,7 +434,7 @@ function getVisionCircle() {
     return {
         x: (me.x - camX) * ZOOM,
         y: (me.y - camY) * ZOOM,
-        radius: VISION_RADIUS * ZOOM,
+        radius: (selfState?.vision ?? VISION_RADIUS) * ZOOM,
     };
 }
 
@@ -387,12 +466,41 @@ function updateRenderedPlayers() {
             v = {x: p.x, y: p.y, angle: 0};
             view.set(p.id, v);
         }
+        const oldX = v.x;
+        const oldY = v.y;
         v.x += (p.x - v.x) * 0.35;
         v.y += (p.y - v.y) * 0.35;
+        v.moving = Math.hypot(v.x - oldX, v.y - oldY) > 0.05;
         if (Math.abs(p.x - v.x) > 0.1 || Math.abs(p.y - v.y) > 0.1) {
             v.angle = Math.atan2(p.y - v.y, p.x - v.x);
         }
     }
+}
+
+function drawCharacter(p, v, timestamp) {
+    if (!playerImg.complete || playerImg.naturalWidth === 0) return;
+    ctx.save();
+    ctx.translate(v.x - camX, v.y - camY);
+
+    ctx.fillStyle = "rgba(0,0,0,.32)";
+    ctx.beginPath();
+    ctx.ellipse(0, -2, 14, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (p.id === myId) {
+        ctx.strokeStyle = "#63ffbb";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, -2, 17, 8, 0, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+
+    const frame = v.moving ? Math.floor(timestamp / 160) % 2 : 0;
+    ctx.imageSmoothingEnabled = false;
+
+    ctx.drawImage(playerImg, 0, frame * 64, 64, 64, -32, -61, 64, 64);
+
+    ctx.restore();
 }
 
 function draw() {
@@ -435,21 +543,7 @@ function draw() {
 
         if (sx < -50 || sx > VIEW_W + 50 || sy < -50 || sy > VIEW_H + 50) continue;
 
-        ctx.save();
-        ctx.translate(sx, sy);
-
-        if (imgLoaded) {
-            ctx.rotate(v.angle);
-            const size = 32;
-            ctx.drawImage(playerImg, -size / 2, -size / 2, size, size);
-        } else {
-            ctx.beginPath();
-            ctx.arc(0, 0, world.radius, 0, Math.PI * 2);
-            ctx.fillStyle = "#3b82f6";
-            ctx.fill();
-        }
-
-        ctx.restore();
+        drawCharacter(p, v, performance.now());
     }
 
     ctx.restore();
