@@ -7,8 +7,8 @@ import time
 from pathlib import Path
 import httpx
 
-ROOT = Path(__file__).resolve().parents[1]
-SYSTEM = (Path(__file__).with_name('rules.md')).read_text(encoding='utf-8')
+ROOT = Path(__file__).resolve().parent
+SYSTEM = (ROOT/'ml'/'rules.md').read_text(encoding='utf-8')
 logger = logging.getLogger("uvicorn.error")
 
 
@@ -46,11 +46,22 @@ class AgentDirector:
 
     def candidates(self, room, actor, brain):
         current = (int(actor.x//room.world.tile),int(actor.y//room.world.tile))
-        cells = sorted(brain.targets,key=lambda p:(brain.visits.get(p,0),abs(p[0]-current[0])+abs(p[1]-current[1])))
+        reserved = {}
+        for other in room.brains.values():
+            if other is brain:
+                continue
+            for goal in (other.goal, other.pending_goal[0] if other.pending_goal else None):
+                if goal is not None:
+                    reserved[goal] = reserved.get(goal,0)+1
+        cells = sorted(brain.targets,key=lambda p:(reserved.get(p,0),brain.visits.get(p,0),
+            abs(p[0]-current[0])+abs(p[1]-current[1])))
         return [p for p in cells if p!=current and p!=brain.goal][:6]
 
     async def decide(self, room, actor, brain):
         candidates = self.candidates(room,actor,brain)
+        if not candidates:
+            brain.next_request = time.monotonic()+2
+            return
         obs = room.observation(actor)
         personal = {'self':obs['self'], 'phase':obs['match']['phase'],
                     'visible_people':[{'id':p['id'],'x':p['x'],'y':p['y']} for p in obs['players'] if p['id']!=actor.id],
@@ -69,6 +80,8 @@ class AgentDirector:
             'options':{'temperature':.45,'num_ctx':2048,'num_predict':96}})
         response.raise_for_status()
         result = json.loads(response.json()['message']['content'])
+        if not isinstance(result,dict):
+            raise ValueError('Модель должна вернуть объект JSON с целью')
         index = result.get('target_index')
         if type(index) is not int or not 0<=index<len(candidates) or not isinstance(result.get('reason'),str):
             raise ValueError('Некорректный JSON цели от модели')

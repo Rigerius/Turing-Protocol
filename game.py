@@ -108,7 +108,7 @@ class GameRoom:
     brains: dict = field(default_factory=dict)
 
     def add_bots(self, count):
-        from ml.agent import Bot
+        from agent import Bot
 
         if self.brains:
             return

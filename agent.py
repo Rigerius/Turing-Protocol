@@ -2,7 +2,7 @@
 Без ответа модели новая стратегическая цель не придумывается локальным ботом.
 """
 import math
-from ml.movement import route, smooth
+from ml.movement import route, smooth, clear_segment
 from ml.social import SocialBehavior
 from map_utils import PLAYER_HITBOX_WIDTH, PLAYER_HITBOX_HEIGHT, actors_overlap
 
@@ -31,8 +31,8 @@ class Bot:
         self.blocked_checks = 0
         self.was_social = False
 
-    def route(self, start, goal, occupied=()):
-        return route(self.world,start,goal,occupied)
+    def route(self, start, goal, occupied=(), others=()):
+        return route(self.world,start,goal,occupied,others)
 
     def plan(self, room, actor):
         t = self.world.tile
@@ -54,8 +54,25 @@ class Bot:
         nearby.sort(key=lambda c:(c[0]-gx)**2+(c[1]-gy)**2)
         destination = next((c for c in nearby if c not in occupied
                             and not self.world.blocked(*self.world.center(c))),None)
-        cells = self.route(start,destination,occupied) if destination is not None else []
-        self.path = smooth(self.world,(actor.x,actor.y),[start]+cells,others) if cells else []
+        # Connect the exact feet position to a clear grid node. Snapping to the
+        # current cell center can pin a character between nearby players.
+        entries = [(start[0]+dx,start[1]+dy) for dx in range(-2,3) for dy in range(-2,3)]
+        entries.sort(key=lambda c:math.dist((actor.x,actor.y),self.world.center(c)))
+        entry = next((c for c in entries if c not in occupied and
+                      clear_segment(self.world,(actor.x,actor.y),self.world.center(c),others)),None)
+        cells = self.route(entry,destination,occupied,others) if entry is not None and destination is not None else []
+        self.path = []
+        if entry is not None and destination is not None and (cells or entry == destination):
+            self.path = smooth(self.world,(actor.x,actor.y),[entry]+cells,others)
+        if not self.path:
+            # A crowd can block all cell centers while leaving a horizontal or
+            # vertical exit. Make a short safe sidestep, then replan the same goal.
+            points = [(actor.x+dx*t,actor.y+dy*t)
+                      for dx,dy in ((-1,0),(1,0),(0,-1),(0,1),(-2,0),(2,0),(0,-2),(0,2))]
+            points = [p for p in points if clear_segment(self.world,(actor.x,actor.y),p,others)]
+            if points:
+                point = min(points,key=lambda p:math.dist(p,self.world.center(self.goal)))
+                self.path = [point]
 
     def activate(self, room, actor, goal, reason):
         self.goal, self.reason = goal, reason
@@ -90,7 +107,7 @@ class Bot:
         if not self.goal or now < self.pause_until:
             return
         if now >= self.next_check:
-            self.next_check = now+.6
+            self.next_check = now+.6+(abs(actor.id)%7)*.03
             position = (actor.x,actor.y)
             if self.path and self.last_position and math.dist(position,self.last_position)<4:
                 self.blocked_checks += 1

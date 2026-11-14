@@ -13,7 +13,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from database import Base, engine, get_db
 from game import game_loop, setup_game, initialize_rooms, rooms
-from ml.ollama_service import AgentDirector
+from ollama_service import AgentDirector
 from models import User
 
 
