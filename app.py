@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime
 
@@ -11,25 +12,49 @@ from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
 from database import Base, engine, get_db
-from game import game_loop, setup_game
+from game import game_loop, setup_game, initialize_rooms, rooms
+from ml.ollama_service import AgentDirector
 from models import User
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    task = asyncio.create_task(game_loop())
+    await initialize_rooms()
+    room = rooms["default"]
+
+    director = AgentDirector()
+    app.state.director = director
+
+    director.register(room)
+
+    try:
+        await director.start()
+    except BaseException:
+        director.unregister(room)
+        raise
+
+    game_task = asyncio.create_task(
+        game_loop(),
+        name="game-loop",
+    )
+
     try:
         yield
     finally:
-        task.cancel()
         try:
-            await task
-        except asyncio.CancelledError:
-            pass
+            await director.close()
+        finally:
+            director.unregister(room)
+            game_task.cancel()
+
+            try:
+                await game_task
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(title="Turing Protocol", lifespan=lifespan)
-app.add_middleware(SessionMiddleware, secret_key="change-me-turing-protocol")
+app.add_middleware(SessionMiddleware, secret_key=os.environ["SESSION_SECRET"],)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 templates = Jinja2Templates(directory="templates")

@@ -50,6 +50,8 @@ const VIEW_W = canvas.width;
 const VIEW_H = canvas.height;
 
 let world = { width: 1280, height: 1280, hitbox: { width: 20, height: 8 } };
+let selfState = null;
+let matchState = null;
 let myId = null;
 let players = [];
 const view = new Map();
@@ -78,6 +80,39 @@ function fit() {
 }
 window.addEventListener("resize", fit);
 
+// ---------- Фаза, таймер и характеристики ----------
+const gameHud = document.createElement("div");
+gameHud.id = "game-hud";
+gameHud.style.cssText = "display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;padding:10px 0;";
+const phaseEl = document.createElement("span");
+const timerEl = document.createElement("span");
+const vitalsEl = document.createElement("span");
+const startGameButton = document.createElement("button");
+startGameButton.type = "button";
+startGameButton.className = "btn";
+startGameButton.textContent = "Начать партию";
+startGameButton.hidden = true;
+startGameButton.addEventListener("click", () => {
+    if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "start" }));
+    }
+});
+gameHud.append(phaseEl, timerEl, vitalsEl, startGameButton);
+canvas.before(gameHud);
+
+function updateGameHud() {
+    const m = matchState;
+    phaseEl.textContent = !m ? "" : m.status === "lobby"
+        ? "Лобби" : `${m.phase === "day" ? "День" : "Ночь"} ${m.day}`;
+    const remaining = Math.max(0, m?.remaining ?? 0);
+    timerEl.textContent = !m || m.status === "lobby" ? "--:--"
+        : `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`;
+    vitalsEl.textContent = selfState
+        ? `Здоровье: ${selfState.health} · Выносливость: ${selfState.stamina} · Скорость: ${Math.round(selfState.speed)} · Обзор: ${Math.round(selfState.vision)}`
+        : "";
+    startGameButton.hidden = !m || m.status !== "lobby" || m.host_id !== myId;
+}
+
 // ---------- Соединение ----------
 function connect() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -90,6 +125,9 @@ function connect() {
 
         if (msg.type === "hello") {
             myId = msg.id;
+      selfState = msg.self ?? null;
+      matchState = msg.match ?? null;
+      updateGameHud();
 
             if (msg.world) {
                 world = msg.world;
@@ -105,6 +143,9 @@ function connect() {
             lastInputSentAt = 0;
             view.clear();
         } else if (msg.type === "state") {
+      selfState = msg.self ?? null;
+      matchState = msg.match ?? null;
+      updateGameHud();
             players = msg.players;
             const alive = new Set(players.map(p => p.id));
             for (const id of view.keys()) if (!alive.has(id)) view.delete(id);
@@ -121,6 +162,9 @@ function connect() {
     };
 
     socket.onclose = () => {
+    selfState = null;
+    matchState = null;
+    updateGameHud();
         players = [];
         view.clear();
         if (!gameFull) {
@@ -382,7 +426,7 @@ function drawWorldBorder() {
     if (camY + VIEW_H >= world.height - 0.5) { ctx.beginPath(); ctx.moveTo(0, VIEW_H - 0.5); ctx.lineTo(VIEW_W, VIEW_H - 0.5); ctx.stroke(); }
 }
 
-const VISION_RADIUS = 200;
+const VISION_RADIUS = 240;
 const FOG_COLOR = "rgba(65, 65, 65, 0.9)";
 function getVisionCircle() {
     const me = view.get(myId);
@@ -390,7 +434,7 @@ function getVisionCircle() {
     return {
         x: (me.x - camX) * ZOOM,
         y: (me.y - camY) * ZOOM,
-        radius: VISION_RADIUS * ZOOM,
+        radius: (selfState?.vision ?? VISION_RADIUS) * ZOOM,
     };
 }
 
@@ -452,10 +496,24 @@ function drawCharacter(p, v, timestamp) {
         ctx.stroke();
     }
 
-    const frame = v.moving ? Math.floor(timestamp / 160) % 2 : 0;
-    ctx.imageSmoothingEnabled = false;
+    const frame = v.moving
+        ? Math.floor(timestamp / 160) % 2
+        : 0;
 
-    ctx.drawImage(playerImg, 0, frame * 64, 64, 64, -32, -61, 64, 64);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+        playerImg,
+        0, frame * 64, 64, 64,
+        -32, -61, 64, 64
+    );
+
+    ctx.textAlign = "center";
+    ctx.font = "11px sans-serif";
+    ctx.fillStyle = "#fff";
+    ctx.fillText(
+        p.id === myId ? "Вы" : (p.name || "").slice(0, 12),
+        0, -65
+    );
 
     ctx.restore();
 }
@@ -492,15 +550,30 @@ function draw() {
 
     // 3. Рисуем игроков
     for (const p of players) {
-        const v = view.get(p.id);
-        if (!v) continue;
+        const timestamp = performance.now();
 
-        const sx = v.x - camX;
-        const sy = v.y - camY;
+        const actors = players
+            .map(p => ({ p, v: view.get(p.id) }))
+            .filter(({ v }) => v)
+            .sort((a, b) =>
+                a.v.y - b.v.y || a.p.id - b.p.id
+            );
 
-        if (sx < -50 || sx > VIEW_W + 50 || sy < -50 || sy > VIEW_H + 50) continue;
+        for (const { p, v } of actors) {
+            const sx = v.x - camX;
+            const sy = v.y - camY;
 
-        drawCharacter(p, v, performance.now());
+            if (
+                sx < -64 ||
+                sx > VIEW_W / ZOOM + 64 ||
+                sy < -64 ||
+                sy > VIEW_H / ZOOM + 64
+            ) {
+                continue;
+            }
+
+            drawCharacter(p, v, timestamp);
+        }
     }
 
     ctx.restore();
