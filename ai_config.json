@@ -1,0 +1,7 @@
+{
+  "model": "qwen3:4b",
+  "server_url": "http://host.docker.internal:11434",
+  "decision_interval": 2,
+  "request_timeout": 45,
+  "max_memory": 6
+}

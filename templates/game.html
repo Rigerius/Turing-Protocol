@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+
+{% block title %}Игра — Turing Protocol{% endblock %}
+
+{% block content %}
+<style>
+  .game-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  #status {
+    font-family: "Consolas", "Courier New", monospace;
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+</style>
+
+<div class="game-bar">
+  <a href="/" class="btn btn--ghost">← на главную</a>
+  <span id="status">Подключение…</span>
+</div>
+
+<main class="game-area">
+  <canvas id="field" width="1024" height="768"></canvas>
+</main>
+
+<script src="/static/game.js"></script>
+{% endblock %}

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block title %}Turing Protocol{% endblock %}
+
+{% block content %}
+<style>
+  body {
+    background:
+      linear-gradient(rgba(15, 20, 25, 0.65), rgba(15, 20, 25, 0.65)),
+      url("static/bg.jpg") center / cover no-repeat fixed;
+  }
+</style>
+<main class="main">
+  <section class="hero">
+    <h1>Turing Protoсol</h1>
+    <p>
+      Интерактивная игра про выживание в запертой лаборатории.
+      Вычислите всех ИИ-агентов среди вашей команды, выберитесь наружу и
+      проведите своё время в размышлениях, напряжении, подозрениях и общении в чате!
+    </p>
+
+    {% if user %}
+      <div class="actions">
+        <a class="btn btn-big" href="/game">Играть</a>
+        <a class="btn btn-big btn-outline" href="#">Моя статистика</a>
+      </div>
+    {% else %}
+      <div class="actions">
+        <a class="btn btn-big" href="/register">Создать аккаунт</a>
+        <a class="btn btn-big btn-outline" href="/login">Войти</a>
+      </div>
+    {% endif %}
+  </section>
+
+  <section class="cards">
+    <div class="card">
+      <h3>Исследуйте</h3>
+      <p>Перемещайтесь по карте с множеством комнат, ищите ключи, оружие и ресурсы.</p>
+    </div>
+    <div class="card">
+      <h3>Общайтесь</h3>
+      <p>Обсуждайте происходящее с другими игроками и голосуйте за исключение подозрительных.</p>
+    </div>
+    <div class="card">
+      <h3>Выживайте</h3>
+      <p>Ночью наступает хаос: агенты нападают, а вы почти не видите вокруг.</p>
+    </div>
+  </section>
+</main>
+{% endblock %}

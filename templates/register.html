@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Регистрация — Turing Protocol{% endblock %}
+
+{% block content %}
+<div class="auth-wrap">
+  <form class="form" id="register-form" method="post" action="/register">
+    <h1>Регистрация</h1>
+
+    <label>Имя
+      <input type="text" name="username" required minlength="3"
+             autocomplete="username" value="{{ username or '' }}">
+    </label>
+    <label>Пароль
+      <input type="password" name="password" required minlength="8"
+             autocomplete="new-password">
+    </label>
+    <label>Повторите пароль
+      <input type="password" name="password2" required autocomplete="new-password">
+    </label>
+
+    {% if error %}<p class="error">{{ error }}</p>{% endif %}
+    {% if ok %}
+      <p class="hint">Регистрация успешна. <a href="/login">Войти</a></p>
+    {% endif %}
+
+    <button class="btn" type="submit">Зарегистрироваться</button>
+    <p class="hint">Уже есть аккаунт? <a href="/login">Войти</a></p>
+  </form>
+</div>
+
+<script>
+  document.getElementById("register-form").addEventListener("submit", (e) => {
+    const f = e.target;
+    if (f.password.value !== f.password2.value) {
+      e.preventDefault();
+      alert("Пароли не совпадают");
+    }
+  });
+</script>
+{% endblock %}
