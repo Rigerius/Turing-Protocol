@@ -1,0 +1,1 @@
+{"name":"turing-protocol-client","version":"1.0.0","private":true,"scripts":{"build":"esbuild App.jsx --bundle --minify --outfile=../static/app.js --loader:.css=css"},"dependencies":{"react":"18.3.1","react-dom":"18.3.1"},"devDependencies":{"esbuild":"0.25.5"}}

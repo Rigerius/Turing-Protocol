@@ -17,7 +17,7 @@ def route(world, start, goal, occupied=(), others=()):
     if goal in blocked:
         return []
     # The map is fixed: cache geometric edges, but never cache moving people.
-    if not hasattr(world, '_nav_edges'):
+    if not hasattr(world, "_nav_edges"):
         world._nav_edges = {}
     others = tuple(others)
 
@@ -63,9 +63,7 @@ def route(world, start, goal, occupied=(), others=()):
                 heapq.heappush(
                     queue,
                     (
-                        cost
-                        + abs(nxt[0] - goal[0])
-                        + abs(nxt[1] - goal[1]),
+                        cost + abs(nxt[0] - goal[0]) + abs(nxt[1] - goal[1]),
                         nxt,
                     ),
                 )
@@ -80,10 +78,7 @@ def clear_segment(world, start, end, others=(), check_walls=True):
     top = min(start[1], end[1]) - PLAYER_HITBOX_HEIGHT
     bottom = max(start[1], end[1]) + PLAYER_HITBOX_HEIGHT
 
-    others = [
-        p for p in others
-        if left <= p.x <= right and top <= p.y <= bottom
-    ]
+    others = [p for p in others if left <= p.x <= right and top <= p.y <= bottom]
 
     if not check_walls and not others:
         return True
@@ -97,20 +92,14 @@ def clear_segment(world, start, end, others=(), check_walls=True):
         if check_walls and world.blocked(x, y):
             return False
 
-        if any(
-            actors_overlap(x, y, p.x, p.y)
-            for p in others
-        ):
+        if any(actors_overlap(x, y, p.x, p.y) for p in others):
             return False
 
     return True
 
 
 def smooth(world, start, cells, others=()):
-    points = [
-        ((x + .5) * world.tile, (y + .5) * world.tile)
-        for x, y in cells
-    ]
+    points = [((x + 0.5) * world.tile, (y + 0.5) * world.tile) for x, y in cells]
     result = []
 
     while points:
@@ -128,6 +117,6 @@ def smooth(world, start, cells, others=()):
 
         start = points[index]
         result.append(start)
-        points = points[index + 1:]
+        points = points[index + 1 :]
 
     return result

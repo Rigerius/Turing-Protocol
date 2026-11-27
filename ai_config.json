@@ -1,6 +1,7 @@
 {
-  "base_url": "http://host.docker.internal:11434",
-  "model": "qwen3:1.7b",
-  "timeout": 30,
-  "prefetch_delay": 0.2
+  "model": "qwen3:4b",
+  "server_url": "http://host.docker.internal:11434",
+  "decision_interval": 2,
+  "request_timeout": 45,
+  "max_memory": 6
 }
