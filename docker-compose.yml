@@ -1,7 +1,7 @@
-name: turing-protocol-merge
+name: turing-protocol
 
 x-python: &python
-  image: turing-protocol-merge-game:local
+  image: turing-protocol-game:local
   build: .
   restart: unless-stopped
   environment: &environment
@@ -28,20 +28,19 @@ services:
   init:
     <<: *python
     restart: 'no'
-    command: [python, bootstrap.py]
     volumes:
       - service_secret:/run/turing
+    command: [python, -c, "from pathlib import Path; import secrets; from database import initialize; p=Path('/run/turing/key'); p.write_text(secrets.token_hex(32)) if not p.exists() else None; initialize()"]
     depends_on:
       db:
         condition: service_healthy
 
   auth:
     <<: *python
-    command: [uvicorn, 'auth:app', --host, 0.0.0.0, --port, '8001']
+    command: [uvicorn, 'auth_service:app', --host, 0.0.0.0, --port, '8001']
     environment:
       <<: *environment
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      ADMIN_PASSWORD_FILE: /run/turing/admin_password
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin228}
     depends_on:
       init:
         condition: service_completed_successfully
@@ -49,7 +48,7 @@ services:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8001/openapi.json')"]
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 20
 
   matchmaking:
     <<: *python
@@ -61,21 +60,20 @@ services:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8002/openapi.json')"]
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 20
 
   web:
     <<: *python
-    ports: ['${WEB_PORT:-8000}:8000']
-    environment:
-      <<: *environment
-      AUTH_URL: http://auth:8001
-      MATCH_URL: http://matchmaking:8002
-      DAY_SECONDS: ${DAY_SECONDS:-180}
-      NIGHT_SECONDS: ${NIGHT_SECONDS:-180}
-      ONLINE_AGENTS: ${ONLINE_AGENTS:-3}
     volumes:
       - service_secret:/run/turing:ro
       - ./static/map_2.json:/app/static/map_2.json:ro
+    ports: ['8000:8000']
+    environment:
+      <<: *environment
+      DAY_SECONDS: ${DAY_SECONDS:-180}
+      NIGHT_SECONDS: ${NIGHT_SECONDS:-60}
+      ONLINE_AGENTS: ${ONLINE_AGENTS:-3}
+      HUMANS_PER_ROOM: ${HUMANS_PER_ROOM:-2}
     depends_on:
       auth:
         condition: service_healthy
@@ -90,43 +88,28 @@ services:
   inference:
     <<: *python
     command: [uvicorn, 'ollama_service:app', --host, 0.0.0.0, --port, '8004']
-    environment:
-      <<: *environment
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
     volumes:
       - service_secret:/run/turing:ro
       - ./ai_config.json:/app/ai_config.json:ro
     extra_hosts:
-      - host.docker.internal:host-gateway
-    depends_on:
-      init:
-        condition: service_completed_successfully
-    healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8004/health')"]
-      interval: 3s
-      timeout: 3s
-      retries: 30
+      - "host.docker.internal:host-gateway"
 
   agents:
     <<: *python
-    command: [python, -m, ml.client]
-    environment:
-      <<: *environment
-      GAME_URL: http://web:8000
-      INFERENCE_URL: http://inference:8004
     volumes:
       - service_secret:/run/turing:ro
       - ./static/map_2.json:/app/static/map_2.json:ro
       - ./ai_config.json:/app/ai_config.json:ro
+    command: [python, -m, ml.client]
     depends_on:
       init:
         condition: service_completed_successfully
       web:
         condition: service_healthy
       inference:
-        condition: service_healthy
+        condition: service_started
 
 volumes:
   postgres_data:
+    name: turing-protocol_postgres_data
   service_secret:

@@ -1,12 +1,7 @@
+**/__pycache__
+**/node_modules
 .git
 .env
-.env.*
-!.env.example
-.venv
-venv
-**/__pycache__
-**/*.pyc
-**/node_modules
-output
 *.zip
-runtime
+*.db
+tests
