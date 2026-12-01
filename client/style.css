@@ -305,7 +305,7 @@ progress {
 }
 .inventory {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3,minmax(0,1fr));
   gap: 8px;
   margin-top: 15px;
 }
@@ -476,3 +476,10 @@ progress {
 }
 
 .spectator {position:absolute;top:58px;left:16px;max-width:75%;pointer-events:none;}
+
+.inventory > div.selected {outline:2px solid #d4ad59;background:#30453e;}
+.inventory button {display:flex;flex-direction:column;align-items:center;width:100%;min-height:88px;padding:5px;font-size:11px;}
+.inventory img {image-rendering:pixelated;}
+.inventory span {font-size:11px;overflow-wrap:anywhere;}
+.inventory-actions {display:flex;gap:6px;margin-top:10px;}
+.inventory-actions button {flex:1;padding:8px 4px;font-size:12px;}

@@ -10,7 +10,7 @@ from ml.social import SocialBehavior
 
 class Bot:
     def __init__(self, world):
-        self.world = world
+        self.world = world.fork()
         self.state = None
         self.path = []
         self.current = None
@@ -38,17 +38,30 @@ class Bot:
         self.pause_until = 0
         self.retreat_until = 0
         self.cover_until = 0
+        self.cover_enemies = []
         self.seen_speech = set()
         self.facing = None
-        self.witnesses = set()
         self.last_seen = {}
         self.fled_damage_at = -100
         self.next_shelter_visit = 0
         self.next_pickup_at = 0
         self.pickup_ready_at = None
         self.last_food = -100
+        self.known_items = {}
+        self.last_door_state = None
 
     def observe(self, state):
+        opened=frozenset(d["lock"] for d in state.get("doors",[]) if d["open"])
+        if opened != self.last_door_state:
+            self.world.set_open_doors(opened)
+            self.last_door_state=opened
+            self.path=[]
+            self.last_plan=0
+        for item in state.get("items",[]): self.known_items[item["id"]]=dict(item)
+        for ident,item in list(self.known_items.items()):
+            if math.dist((state["self"]["x"],state["self"]["y"]),(item["x"],item["y"]))<96 and not any(i["id"]==ident for i in state["items"]):
+                del self.known_items[ident]
+        if any(m.get("id") not in self.seen_speech for m in state.get("messages",[])): self.urgent=True
         if self.state and state["self"]["health"] < self.state["self"]["health"]:
             self.last_damage = time.monotonic()
             self.hurt_by = state["self"].get("attacker")
@@ -65,8 +78,6 @@ class Bot:
         for q in state["players"]:
             if q.get("kind") == "human" and q["health"] > 0 and not q.get("escaped"):
                 self.last_seen[q["id"]] = (q["x"],q["y"],now)
-                if previous_phase and previous_phase != state["match"]["phase"]:
-                    self.witnesses.add(q["id"])
         self.last_seen = {k:v for k,v in self.last_seen.items() if now-v[2]<6}
         self.state = state
         self.social.observe(state["players"], time.monotonic())
@@ -74,6 +85,27 @@ class Bot:
         if threats != self.last_threat:
             self.urgent = True
             self.last_threat = threats
+
+    def wants(self,item):
+        p=self.state["self"];kind=item["kind"]
+        inventory=p["inventory"]
+        count=sum(i.get("count",1) for i in inventory if i["kind"]==kind)
+        limits={"food":3 if p.get("stamina",100)<60 else 2,"water":3,"medkit":1,"bandage":2 if p["health"]<70 else 1,"knife":1,"armor":0,"key":1,"keycard":3}
+        if kind=="keycard" and (item.get("door") in self.world.opened_doors or any(i.get("door")==item.get("door") for i in inventory)):return False
+        room=len(inventory)<6 or kind in ("food","water","medkit","bandage") and any(i["kind"]==kind and i.get("count",1)<3 for i in inventory)
+        return room and count<limits.get(kind,0)
+
+    def door_candidate(self):
+        p=self.state["self"]
+        cards={i.get("door") for i in p["inventory"] if i["kind"]=="keycard"}
+        choices=[]
+        for d in self.state.get("doors",[]):
+            if d["open"] or d["lock"] not in cards:continue
+            x,y,w,h=d["x"],d["y"],d["w"],d["h"]
+            points=[(x-48,y+h/2),(x+w+48,y+h/2),(x+w/2,y-48),(x+w/2,y+h+48)]
+            for px,py in points:
+                if not self.world.blocked(px,py):choices.append({"action":"open","id":d["lock"],"x":px,"y":py})
+        return min(choices,key=lambda c:math.dist((p["x"],p["y"]),(c["x"],c["y"])),default=None)
 
     def candidates(self):
         s = self.state
@@ -84,8 +116,10 @@ class Bot:
         social = []
         nearby = [q for q in s["players"] if q.get("kind")=="human" and q["health"]>0 and not q.get("escaped")]
         fresh = [m for m in s.get("messages",[]) if m.get("id") not in self.seen_speech]
-        if phase == "day" and fresh and now-self.last_chat>10:
+        if phase in ("day","night") and nearby and fresh and now-self.last_chat>10:
             social.append({"action":"say","context":fresh[-1]["text"]})
+        if phase=="day" and nearby and not fresh and now-self.last_chat>30:
+            social.append({"action":"say","context":"Можно коротко сказать соседям о поиске припасов или двери. Только наблюдаемые факты."})
         if phase == "day":
             social.append({"action":"wait","seconds":random.randint(1,3)})
         points = [tuple(c) for c in self.world.map["waypoints"]]
@@ -114,22 +148,10 @@ class Bot:
         for item in s["items"]:
             if now < self.next_pickup_at:
                 continue
-            if item["kind"] not in ("knife", "key", "food") and not nearby:
-                continue
-            if item["kind"] == "key" and any(i["kind"]=="key" for i in p["inventory"]):
-                continue
-            if item["kind"] == "knife" and any(i["kind"] == "knife" for i in p["inventory"]):
-                continue
-            if len(p["inventory"]) < 6:
-                result.append(
-                    {
-                        "action": "pickup",
-                        "id": item["id"],
-                        "kind": item["kind"],
-                        "x": item["x"],
-                        "y": item["y"],
-                    }
-                )
+            if self.wants(item):
+                result.append({"action":"pickup",**item})
+        door=self.door_candidate()
+        if door: result.insert(0,door)
         can_attack = phase == "night" and now>=self.retreat_until
         for other in s["players"]:
             if (
@@ -303,9 +325,14 @@ class Bot:
             return []
         p=self.state["self"]
         if p.get("stamina",100)<45 and time.monotonic()-self.last_food>3:
-            food=next((i for i in p["inventory"] if i["kind"]=="food"),None)
+            food=next((i for i in p["inventory"] if i["kind"] in ("food","water")),None)
             if food:
                 commands.append({"type":"use","id":food["id"]})
+                self.last_food=time.monotonic()
+        if p["health"]<=70 and time.monotonic()-self.last_food>3:
+            medicine=next((i for i in p["inventory"] if i["kind"] in ("medkit","bandage")),None)
+            if medicine:
+                commands.append({"type":"use","id":medicine["id"]})
                 self.last_food=time.monotonic()
         return commands + self._step()
 
@@ -319,12 +346,18 @@ class Bot:
             if travel < 100: return -10000
             hidden = sum(not self.world.line_clear(*point,q["x"],q["y"],walls_only=True) for q in enemies)
             distance = min((math.dist(point,(q["x"],q["y"])) for q in enemies),default=300)
-            return hidden*500 + min(distance,650)-travel*.8
-        if points:
-            x,y=max(points,key=score)
-            self.pending=[]
+            cell=(int(point[0]//32),int(point[1]//32))
+            return hidden*500 + min(distance,650)-travel*.8-min(200,self.visits.get(cell,0)*35)
+        self.pending=[]
+        for x,y in sorted(points,key=score,reverse=True)[:8]:
+            cell=(int(x//32),int(y//32))
+            if self.blocked_goals.get(cell,0)>time.monotonic():continue
             self.activate({"action":"flee","x":x,"y":y},reason)
-            self.retreat_until=time.monotonic()+seconds
+            if self.path:
+                self.retreat_until=time.monotonic()+seconds
+                return
+        self.current=None
+        self.path=[]
 
     def continue_activity(self, now):
         # Navigation fallback is explicit: it does not pretend to be an LLM answer.
@@ -369,10 +402,19 @@ class Bot:
             self.retreat(humans,random.uniform(7,11),"Ранен ножом — отходит, затем возвращается к поиску")
         if now>=self.retreat_until and self.current and self.current["action"]=="flee" and now>=self.cover_until:
             self.current=None;self.path=[];self.pending=[]
-        if remaining<=18 and now>=self.cover_until:
-            self.retreat(humans,remaining+4,"Уходит из поля зрения перед превращением")
+        if remaining<=8 and now>=self.cover_until:
+            self.cover_enemies=[dict(q) for q in humans]
             self.cover_until=now+remaining+4
-        if now < self.pause_until and phase=="day" and now-self.last_damage>5:
+            self.current=None
+            self.pending=[]
+            self.pause_until=0
+        if now<self.cover_until:
+            # Continue walking between safe points; do not wait at the first one.
+            if humans:self.cover_enemies=[dict(q) for q in humans]
+            reached=self.current and "x" in self.current and math.dist(position,(self.current["x"],self.current["y"]))<65
+            if not self.current or reached or not self.path and now-self.last_plan>1:
+                self.retreat(self.cover_enemies,max(.1,self.cover_until-now),"Двигается вдали от игроков перед сменой фазы")
+        if now < self.pause_until and now>=self.cover_until and phase=="day" and now-self.last_damage>5:
             return [{"type":"input","dx":0,"dy":0}]
         if (phase=="night" and now>=self.retreat_until and now>=self.cover_until
                 and (not self.current or self.current["action"] not in ("attack","flee"))):
@@ -380,7 +422,7 @@ class Bot:
             if humans:
                 target=min(humans,key=lambda q:math.dist(position,(q["x"],q["y"]))+100*sum(math.dist((q["x"],q["y"]),(h["x"],h["y"]))<160 for h in humans if h!=q))
                 self.activate({"action":"attack","target":target["id"],"x":target["x"],"y":target["y"]},"Короткая вылазка к видимой цели")
-        if (now<self.retreat_until or now<self.cover_until) and not self.current:
+        if now<self.retreat_until and now>=self.cover_until and not self.current:
             # Reached cover: wait out the cooldown instead of orbiting the victim.
             return [{"type":"input","dx":0,"dy":0}]
         if phase=="night" and not humans and now>=self.retreat_until and now>=self.cover_until and now>=self.next_shelter_visit and (not self.current or self.current["action"]=="move"):
@@ -395,12 +437,21 @@ class Bot:
                 x,y=obj.get("access",[obj["x"],obj["y"]])
                 self.activate({"action":"move","x":x,"y":y},"Проверяет проход рядом с возможным укрытием")
             self.next_shelter_visit=now+random.uniform(12,20)
-        if (phase=="day" and humans and now>=self.next_pickup_at and now>=self.cover_until
-                and len(p["inventory"])<6 and (not self.current or self.current["action"]=="move")):
-            nearby_loot=[i for i in self.state["items"] if i["kind"]!="key" and math.dist(position,(i["x"],i["y"]))<220]
+        if (phase=="day" and now>=self.next_pickup_at and now>=self.cover_until
+                and (not self.current or self.current["action"]=="move")):
+            nearby_loot=[i for i in self.state["items"] if self.wants(i) and math.dist(position,(i["x"],i["y"]))<220]
             if nearby_loot:
                 target=min(nearby_loot,key=lambda i:math.dist(position,(i["x"],i["y"])))
                 self.activate({"action":"pickup",**target},"Собирает припасы на глазах у людей")
+        if phase=="day" and now>=self.cover_until and (not self.current or self.current["action"]=="move"):
+            door=self.door_candidate()
+            if door:self.activate(door,"Открывает найденной картой доступ в здание")
+            elif p.get("stamina",100)<55 or p["health"]<70:
+                needed=("food","water") if p.get("stamina",100)<55 else ("medkit","bandage")
+                known=[i for i in self.known_items.values() if i["kind"] in needed and self.wants(i)]
+                if known:
+                    item=min(known,key=lambda i:math.dist(position,(i["x"],i["y"])))
+                    self.activate({"action":"move","x":item["x"],"y":item["y"]},"Ищет замеченные ранее нужные припасы")
         self.continue_activity(now)
         action = self.current
         if not action:
@@ -445,13 +496,19 @@ class Bot:
                 return commands
             if now - self.last_plan > 1:
                 self.plan()
+        elif action["action"] == "open":
+            door=next((d for d in self.state.get("doors",[]) if d["lock"]==action["id"] and not d["open"]),None)
+            if not door:self.finish()
+            elif math.hypot(max(door["x"]-p["x"],0,p["x"]-door["x"]-door["w"]),max(door["y"]-p["y"],0,p["y"]-door["y"]-door["h"]))<90:
+                command={"type":"interact","id":action["id"]}
+                self.finish()
         elif action["action"] == "inspect":
             if math.dist(position,(action["x"],action["y"]))<40:
                 command={"type":"interact","id":action["id"]}
                 self.pause_until=now+random.uniform(1,2)
                 self.finish()
         elif action["action"] == "pickup":
-            if now<self.next_pickup_at or len(p["inventory"])>=6 or not any(i["id"]==action["id"] for i in self.state["items"]):
+            if now<self.next_pickup_at or not self.wants(action) or not any(i["id"]==action["id"] for i in self.state["items"]):
                 self.finish()
             elif (math.dist(position,(action["x"],action["y"]))<p.get("pickup_radius",96)-6
                   and self.world.line_clear(p["x"],p["y"],action["x"],action["y"],walls_only=True)):
@@ -460,7 +517,7 @@ class Bot:
                 if now<self.pickup_ready_at:
                     return [{"type":"input","dx":0,"dy":0}]
                 command={"type":"pickup","id":action["id"]}
-                self.next_pickup_at=now+random.uniform(12,22)
+                self.next_pickup_at=now+random.uniform(3,7)
                 self.finish()
         while self.path and math.dist(position, self.path[0]) < 10:
             self.path.pop(0)

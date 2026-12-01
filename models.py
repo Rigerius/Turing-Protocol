@@ -11,15 +11,22 @@ class User(Base):
     username = Column(String, unique=True, nullable=False)
     password = Column(String, nullable=False)
 
+
 class GameRoomRecord(Base):
     __tablename__ = "game_rooms"
 
     id = Column(String(32), primary_key=True)
     status = Column(String(16), nullable=False, default="lobby")
     host_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
-    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
     started_at = Column(DateTime(timezone=True), nullable=True)
 
+
+# Отдельные таблицы не меняют столбцы старой таблицы users.
 from sqlalchemy import JSON, Boolean
 
 
@@ -52,19 +59,3 @@ class MatchResult(Base):
     id = Column(String, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"))
     won = Column(Boolean)
-
-
-class RoomMember(Base):
-    """Место навсегда занято в рамках конкретной партии, даже после смерти."""
-    __tablename__ = "room_members"
-    room_id = Column(String(32), ForeignKey("game_rooms.id"), primary_key=True)
-    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
-    joined_at = Column(DateTime(timezone=True), nullable=False,
-                       default=lambda: datetime.now(timezone.utc))
-
-
-class ActiveRoom(Base):
-    """Одна незавершённая партия на аккаунт."""
-    __tablename__ = "active_rooms"
-    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
-    room_id = Column(String(32), ForeignKey("game_rooms.id"), nullable=False, index=True)

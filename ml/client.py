@@ -31,7 +31,7 @@ def remember(name, room, episode=None):
             # Память ограничена: последняя сотня событий на персонажа.
             old = (
                 db.query(AgentMemory)
-                .filter_by(agent=name, room=room)
+                .filter_by(agent=name)
                 .order_by(AgentMemory.id.desc())
                 .offset(100)
                 .all()
@@ -41,7 +41,7 @@ def remember(name, room, episode=None):
             db.commit()
         rows = (
             db.query(AgentMemory)
-            .filter_by(agent=name, room=room)
+            .filter_by(agent=name)
             .order_by(AgentMemory.id.desc())
             .limit(8)
             .all()
@@ -51,11 +51,8 @@ def remember(name, room, episode=None):
 
 async def run_agent(room, number):
     name = f"{room}:{number}" if room.startswith("debug-") else f"online-agent:{number}"
-    log.info("AGENT START room=%s slot=%s stage=construct_bot", room, number)
     bot = Bot(WORLD)
-    log.info("AGENT START room=%s slot=%s stage=load_memory", room, number)
     bot.memory = await asyncio.to_thread(remember, name, room)
-    log.info("AGENT START room=%s slot=%s stage=connect_ws", room, number)
     async with httpx.AsyncClient(timeout=180, trust_env=False) as client:
         async with websockets.connect(
             SERVER.replace("http", "ws", 1)
@@ -63,7 +60,6 @@ async def run_agent(room, number):
             additional_headers={"Authorization": "Bearer " + TOKEN},
             max_size=2**22,
         ) as ws:
-            log.info("AGENT CONNECTED room=%s slot=%s", room, number)
             send_lock = asyncio.Lock()
             bot_lock = asyncio.Lock()
 
@@ -141,7 +137,6 @@ async def run_agent(room, number):
                             }
                             for m in state.get("messages", [])[-6:]
                         ],
-                        "transformation_witnesses": sorted(bot.witnesses),
                         "retreat_remaining": max(0,bot.retreat_until-time.monotonic()),
                         "seconds_left": state["match"]["remaining"],
                     }
@@ -221,10 +216,7 @@ async def run_agent(room, number):
                 asyncio.create_task(decide()),
             ]
             try:
-                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                for completed in done:
-                    completed.result()
-                log.warning("AGENT LOOP ENDED room=%s slot=%s", room, number)
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             finally:
                 for task in tasks:
                     task.cancel()
@@ -247,13 +239,6 @@ async def main():
                     }
                     for key, task in list(jobs.items()):
                         if key not in wanted or task.done():
-                            if task.done() and not task.cancelled():
-                                error = task.exception()
-                                if error is not None:
-                                    log.error("AGENT FAILED room=%s slot=%s", key[0], key[1],
-                                              exc_info=(type(error), error, error.__traceback__))
-                                else:
-                                    log.warning("AGENT FINISHED room=%s slot=%s", key[0], key[1])
                             task.cancel()
                             await asyncio.gather(task, return_exceptions=True)
                             del jobs[key]

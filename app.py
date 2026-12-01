@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from game import GameRoom, world
+from database import save_snapshot
 
 TOKEN = (
     os.getenv("SERVICE_TOKEN")
@@ -24,6 +25,7 @@ TOKEN = (
 )
 AUTH = os.getenv("AUTH_URL", "http://auth:8001")
 MATCH = os.getenv("MATCH_URL", "http://matchmaking:8002")
+HUMANS_PER_ROOM = max(1, min(12, int(os.getenv("HUMANS_PER_ROOM", "4"))))
 rooms = {}
 connections = {}
 http = None
@@ -31,11 +33,42 @@ lock = asyncio.Lock()
 
 
 async def internal(method, url, **kwargs):
-    headers = dict(kwargs.pop("headers", {}))
-    headers["Authorization"] = "Bearer " + TOKEN
-    result = await http.request(method, url, headers=headers, **kwargs)
+    result = await http.request(method, url, **kwargs)
     result.raise_for_status()
     return result.json()
+
+
+def humans(room):
+    return [p for p in room.players.values() if p.kind == "human"]
+
+
+def is_started(room):
+    return bool(getattr(room, "started", False))
+
+
+def find_member_room(user_id):
+    """Незавершённая обычная комната, где у аккаунта уже есть персонаж."""
+    for r in rooms.values():
+        if r.debug or r.finished:
+            continue
+        if any(q.kind == "human" and q.user_id == user_id for q in r.players.values()):
+            return r
+    return None
+
+
+def find_waiting_room():
+    """Обычная комната, которая ещё набирает игроков."""
+    for r in rooms.values():
+        if r.debug or r.finished or is_started(r):
+            continue
+        if len(humans(r)) < HUMANS_PER_ROOM:
+            return r
+    return None
+
+
+def set_waiting_message(room):
+    if not is_started(room):
+        room.message = f"Ожидание игроков: {len(humans(room))}/{HUMANS_PER_ROOM}"
 
 
 async def persist(room):
@@ -45,10 +78,10 @@ async def persist(room):
         await internal(
             "POST",
             MATCH + "/finish/" + room.id,
-            json={"players": list(room.results.values()), "snapshot": copy.deepcopy(room.snapshot())},
+            json={"players": list(room.results.values())},
         )
     else:
-        await internal("POST", MATCH + "/save/" + room.id, json=copy.deepcopy(room.snapshot()))
+        await asyncio.to_thread(save_snapshot, room.id, copy.deepcopy(room.snapshot()))
 
 
 async def maintenance():
@@ -72,20 +105,19 @@ async def loop():
         dt = now - last
         last = now
         frame += 1
-        async with lock:
-            for room in list(rooms.values()):
-                room.tick(dt, now)
-            if frame % 3:
-                continue
-            # Медленный клиент получает последнюю копию, не очередь устаревших кадров.
-            for conn in list(connections.values()):
-                room = conn["room"]
-                p = room.players.get(conn["actor"])
-                if p:
-                    queue = conn["queue"]
-                    if queue.full():
-                        queue.get_nowait()
-                    queue.put_nowait(room.state(p))
+        for room in list(rooms.values()):
+            room.tick(dt, now)
+        if frame % 3:
+            continue
+        # Медленный клиент получает последнюю копию, не очередь устаревших кадров.
+        for conn in list(connections.values()):
+            room = conn["room"]
+            p = room.players.get(conn["actor"])
+            if p:
+                queue = conn["queue"]
+                if queue.full():
+                    queue.get_nowait()
+                queue.put_nowait(room.state(p))
 
 
 @asynccontextmanager
@@ -166,10 +198,12 @@ def agent_rooms(request: Request):
         request.headers.get("authorization", ""), "Bearer " + TOKEN
     ):
         raise HTTPException(403)
+    # Агенты нужны только после того, как комната набрала всех людей и стартовала.
     return [
         {"id": r.id, "count": r.desired_bots}
         for r in rooms.values()
-        if not r.finished and (r.started or r.loading)
+        if not r.finished
+        and is_started(r)
         and any(p.kind == "human" and p.ws for p in r.players.values())
     ]
 
@@ -186,6 +220,7 @@ async def socket(ws: WebSocket):
     room = p = None
     send_task = None
     conn = None
+    kind = "human"
     try:
         kind = ws.query_params.get("kind", "human")
         user = ws.session.get("user")
@@ -220,53 +255,72 @@ async def socket(ws: WebSocket):
                 p = room.add("agent")
                 p.agent_slot = slot
         elif kind == "human" and user:
-            if "room" in ws.query_params or "create" in ws.query_params:
-                raise HTTPException(400,"Комната подбирается автоматически")
             async with lock:
-                if user.get("admin"):
-                    room = GameRoom("debug-" + secrets.token_hex(8), debug=True, desired_bots=2)
+                if user["admin"]:
+                    room = GameRoom(
+                        "debug-" + secrets.token_hex(8), debug=True, desired_bots=2
+                    )
                     rooms[room.id] = room
-                    p = room.add()
                 else:
-                    uid = user.get("id")
-                    if type(uid) is not int or uid <= 0:
-                        raise HTTPException(401,"Войдите в аккаунт")
-                    # Освобождаем привязки только после сохранения завершённой партии.
-                    for previous in list(rooms.values()):
-                        if previous.finished and not previous.debug:
-                            await persist(previous)
-                    saved = await internal("POST", MATCH + "/room", json={"user_id":uid})
-                    room = rooms.get(saved["id"])
+                    # Сначала возвращаем в свою партию, затем ищем набирающую комнату.
+                    room = find_member_room(user["id"]) or find_waiting_room()
                     if room is None:
-                        room = GameRoom(saved["id"], desired_bots=max(0,min(16,int(os.getenv("ONLINE_AGENTS","3")))))
-                        room.restore(saved.get("snapshot",{}))
-                        room.host_user_id = saved.get("host_user_id")
+                        for previous in list(rooms.values()):
+                            if not previous.debug and previous.finished:
+                                await persist(previous)
+                        saved = await internal("POST", MATCH + "/room", json={})
+                        room = GameRoom(saved["id"])
+                        room.restore(saved["snapshot"])
+                        room.desired_bots = max(
+                            0, min(16, int(os.getenv("ONLINE_AGENTS", "3")))
+                        )
                         rooms[room.id] = room
-                    # В БД место могло быть зарезервировано до сбоя сохранения снимка.
-                    # Создаём отсутствующих записанных людей, но не освобождаем их места.
-                    for member_id in saved["members"]:
-                        if not any(q.kind=="human" and q.user_id==member_id for q in room.players.values()):
-                            pending_player = room.add(user_id=member_id)
-                            pending_player.disconnected_at = time.monotonic()
-                    p = next(q for q in room.players.values() if q.kind=="human" and q.user_id==uid)
-                    if p.ws is not None:
-                        raise HTTPException(409,"Этот аккаунт уже подключён к партии")
-                p.ws = ws
-                p.disconnected_at = 0
-                if not room.started and not room.loading:
+                    if any(
+                        q.kind == "human" and q.user_id == user["id"] and q.ws
+                        for q in room.players.values()
+                    ):
+                        await ws.close(1008)
+                        return
+                p = (
+                    next(
+                        (q for q in room.players.values() if q.user_id == user["id"]),
+                        None,
+                    )
+                    if not room.debug
+                    else None
+                )
+                if not p:
+                    p = room.add(user_id=user["id"])
+                    for old in getattr(room, "saved_players", []):
+                        if old["user_id"] == user["id"]:
+                            for key in (
+                                "health",
+                                "x",
+                                "y",
+                                "inventory",
+                                "armor",
+                                "escaped",
+                            ):
+                                setattr(p, key, old[key])
+                if room.debug:
                     room.start()
                     room.prepare_start()
-                if not room.debug:
-                    await persist(room)
+                elif not is_started(room):
+                    if len(humans(room)) >= HUMANS_PER_ROOM:
+                        room.start()
+                        room.prepare_start()
+                    else:
+                        set_waiting_message(room)
         else:
-            raise HTTPException(401,"Для игры нужен аккаунт")
+            await ws.close(1008)
+            return
         p.ws = ws
         p.disconnected_at = 0
         queue = asyncio.Queue(maxsize=1)
         conn = {"room": room, "actor": p.id, "queue": queue}
         connections[id(ws)] = conn
         await ws.send_json(
-            {"type": "hello", "id": p.id, "world": world.public(), "debug": room.debug}
+            {"type": "hello", "id": p.id, "world": room.world.public(), "debug": room.debug}
         )
         send_task = asyncio.create_task(sender(ws, queue))
 
@@ -288,7 +342,7 @@ async def socket(ws: WebSocket):
                 continue
             if data.get("type") == "debug" and room.debug and kind == "human":
                 try:
-                    humans = max(1, min(12, int(data.get("humans", 1))))
+                    humans_count = max(1, min(12, int(data.get("humans", 1))))
                     bots = max(0, min(12, int(data.get("bots", 2))))
                 except (ValueError, TypeError, OverflowError):
                     continue
@@ -298,6 +352,8 @@ async def socket(ws: WebSocket):
                 room.players.clear()
                 room.items = room.world.spawn_items()
                 room.keys.clear()
+                room.opened_doors.clear()
+                room.world.set_open_doors(set())
                 room.tasks = {"power": 0, "radio": 0}
                 room.finished = False
                 room.gate_open = False
@@ -308,7 +364,7 @@ async def socket(ws: WebSocket):
                 room.lockers = {}
                 room.winners = set()
                 room.end_reason = ""
-                for _ in range(humans):
+                for _ in range(humans_count):
                     room.add()
                 room.launch_prepared=False
                 room.prepare_start()
@@ -349,24 +405,14 @@ async def socket(ws: WebSocket):
                     # В том же writer, чтобы не было параллельных send_json.
                     if not queue.full():
                         queue.put_nowait({"type": "notice", "message": error})
-    except (HTTPException, httpx.HTTPError) as error:
-        message = str(error.detail) if isinstance(error, HTTPException) else "Внутренний сервис недоступен"
-        if isinstance(error, httpx.HTTPStatusError):
-            with contextlib.suppress(ValueError):
-                message = str(error.response.json().get("detail",message))
-        if send_task:
-            send_task.cancel()
-            await asyncio.gather(send_task, return_exceptions=True)
-        with contextlib.suppress(Exception):
-            await ws.send_json({"type":"notice","message":message})
-            await ws.close(1008)
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
         # Release identity before awaiting cancelled writer; a rejected duplicate
         # socket must never disconnect the already attached player.
         connections.pop(id(ws), None)
-        if p and p.ws is ws:
+        was_current = bool(p and p.ws is ws)
+        if was_current:
             p.ws = None
             p.dx = p.dy = 0
             p.disconnected_at = time.monotonic()
@@ -381,3 +427,24 @@ async def socket(ws: WebSocket):
                 if q.ws:
                     with contextlib.suppress(Exception):
                         await q.ws.close()
+        # Пока партия не стартовала, ушедший игрок освобождает место в комнате.
+        if (
+            was_current
+            and kind == "human"
+            and room
+            and not room.debug
+            and not is_started(room)
+        ):
+            async with lock:
+                if room.players.get(p.id) is p and not is_started(room):
+                    room.players.pop(p.id, None)
+                    if humans(room):
+                        set_waiting_message(room)
+                    else:
+                        rooms.pop(room.id, None)
+                        with contextlib.suppress(Exception):
+                            await internal(
+                                "POST",
+                                MATCH + "/finish/" + room.id,
+                                json={"players": []},
+                            )

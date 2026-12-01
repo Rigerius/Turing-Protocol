@@ -4,6 +4,9 @@ export function itemSprite(kind) {
   if(itemSprites.has(kind))return itemSprites.get(kind);
   const patterns={
     key:["............","..yyyy......","..y..y......","..y..yyyyyy.","..yyyy..y.y.","........y.y.","............"],
+    water:["....wwww....","....bbbb....","...wbbbbw...","...wbbbbw...","...wbbbbw...","...wwwwww..."],
+    bandage:["....wwww....","..wwwwwwww..","..wwrrrrww..","..wwwwwwww..","....wwww...."],
+    keycard:["............",".bbbbbbbbbb.",".byyybbwwbb.",".byyybbbbbb.",".bwwwwwwwwb.",".bbbbbbbbbb."],
     medkit:["....wwww....",".wwwwwwwwww.",".wwwwrrwwww.",".wwwrrrrwww.",".wwwwrrwwww.",".wwwwwwwwww."],
     food:["...wwwwww...","..wy yyyyw..","..wyyyyyyw..","..wyyyyyyw..","..wyyrryyw..","..wyyyyyyw..","...wwwwww..."],
     armor:["..bb....bb..","..bbb..bbb..","..bbbbbbbb..","..bbwwwwbb..","..bbbbbbbb..","..bbwwwwbb..","..bbbbbbbb..","...bbbbbb..."],
@@ -18,7 +21,7 @@ export function itemSprite(kind) {
   itemSprites.set(kind,c);return c;
 }
 // Canvas рисует только видимую часть карты. Движение подтверждает сервер.
-export function createGame(canvas, onState, onNotice, onHello) {
+export function createGame(canvas, onState, onNotice, onHello, onSelect = ()=>{}) {
   const ctx = canvas.getContext("2d");
   let ws,
     map,
@@ -34,7 +37,6 @@ export function createGame(canvas, onState, onNotice, onHello) {
     nextLight = 0;
   const zoom = 1.55;
   let mini = null;
-  let connectionMessage = "Подключение к игре…";
   const props = new Image();
   props.src = "/static/props.png";
   const propNames = ["tree","bush","fire","tent","table","chair","locker","console","branches","crate","bed","button","radio","generator","barrel","rubble"];
@@ -42,9 +44,12 @@ export function createGame(canvas, onState, onNotice, onHello) {
   const scientist = new Image();
   scientist.src = "/static/characters.png";
   const idle = new Image();idle.src="/static/characters_idle.png";
+  const doorSprites=new Map();
   let hurtUntil=0, hitUntil=0, hitLabel="", lastHit=0, lastAttack=0, lastSelf=null;
   const wallTexture=new Image();wallTexture.src="/static/lab_wall.png";
   let wallPattern=null;
+  let ghost=false;
+  const FOG_DAY="rgba(80,80,80,0.9)",FOG_NIGHT="rgba(0,0,0,0.8)";
   const terrain = new Image();terrain.src="/static/terrain.png";
   terrain.onload=()=>chunks.clear();
   const explored = new Map();
@@ -69,11 +74,11 @@ export function createGame(canvas, onState, onNotice, onHello) {
         }
         onHello(data);
       }
-      if (data.type === "notice") { connectionMessage = data.message; onNotice(data.message); }
+      if (data.type === "notice") onNotice(data.message);
       if (data.type === "state") {
         if(lastSelf===data.self.id) {
           if(data.self.hit_seq!==lastHit)hurtUntil=performance.now()+1000;
-          if(data.self.attack_seq!==lastAttack){hitUntil=performance.now()+750;hitLabel=data.self.hit_result==="hit"?`ПОПАДАНИЕ · ${data.self.hit_damage ?? 0} урона${data.self.hit_absorbed ? ` · броня ${data.self.hit_absorbed}` : ""}`:"ПРОМАХ";}
+          if(data.self.attack_seq!==lastAttack){hitUntil=performance.now()+750;hitLabel=data.self.hit_result==="hit"?"ПОПАДАНИЕ · 25":"ПРОМАХ";}
         }
         lastHit=data.self.hit_seq;lastAttack=data.self.attack_seq;lastSelf=data.self.id;
         state = data;
@@ -92,11 +97,10 @@ export function createGame(canvas, onState, onNotice, onHello) {
       }
     };
     ws.onclose = () => {
-      if (running) {
-        if (connectionMessage === "Подключение к игре…")
-          connectionMessage = "Соединение закрыто. Вернитесь в меню и войдите снова.";
-        onNotice(connectionMessage);
-      }
+      if (running)
+        onNotice(
+          "Соединение закрыто. Вернитесь в меню и войдите в партию снова.",
+        );
     };
     ws.onerror = () => onNotice("Сервер пока недоступен. Проверьте Docker.");
   }
@@ -112,8 +116,7 @@ export function createGame(canvas, onState, onNotice, onHello) {
     if (k === "KeyE" && !e.repeat) interact();
     if ((k === "Space" || k === "KeyF") && !e.repeat) attack();
     if (/^Digit[1-6]$/.test(k) && state) {
-      const item = state.self.inventory[Number(k.slice(-1)) - 1];
-      if (item) send({ type: "use", id: item.id });
+      onSelect(Number(k.slice(-1))-1);
     }
   }
   function keyUp(e) {
@@ -150,6 +153,8 @@ export function createGame(canvas, onState, onNotice, onHello) {
   function interact() {
     if (!state) return;
     const p = state.self;
+    const door=(state.doors||[]).find(d=>!d.open && Math.hypot(Math.max(d.x-p.x,0,p.x-d.x-d.w),Math.max(d.y-p.y,0,p.y-d.y-d.h))<96);
+    if(door){send({type:"interact",id:door.lock});return;}
     const item = state.items
       .filter((i) => Math.hypot(i.x - p.x, i.y - p.y) <= (p.pickup_radius||96))
       .sort(
@@ -245,6 +250,7 @@ export function createGame(canvas, onState, onNotice, onHello) {
         }
   }
   function coversActor(left,top,right,bottom,depth) {
+    if(ghost)return false;
     for(const a of actors.values()) {
       if(a.escaped || a.hidden || a.health<=0)continue;
       if(a.sy<depth && a.sx+23>left && a.sx-23<right && a.sy+5>top && a.sy-61<bottom)return true;
@@ -293,8 +299,8 @@ export function createGame(canvas, onState, onNotice, onHello) {
     const facing=Math.abs(Math.sin(angle))>Math.abs(Math.cos(angle))?(Math.sin(angle)>0?0:3):(Math.cos(angle)>0?2:1);
     if(im.complete&&im.naturalWidth){
       const sw=im.naturalWidth/4,sh=im.naturalHeight/(animated?4:2);
-      const step=moving&&p.health>0?Math.floor(t/180)%2:0;
-      ctx.drawImage(im,facing*sw,((p.monster?(animated?2:1):0)+step)*sh,sw,sh,-34,-62+bob,68,68);
+      const step=animated?Math.floor(t/180)%2:0;
+      ctx.drawImage(im,facing*sw,step*sh,sw,sh,-34,-62+bob,68,68);
     }
     if (p.id === state.self.id) {
       ctx.strokeStyle = "#b7e5d4";
@@ -369,6 +375,94 @@ export function createGame(canvas, onState, onNotice, onHello) {
     ctx.fillStyle="#b1ad91";ctx.fillRect(x+4,y-23,11,3);
     ctx.fillStyle="#727b6e";ctx.fillRect(x+4,y-25,8,3);
   }
+  function doorSprite(door) {
+    const {w,h,open}=door,key=`${w}:${h}:${open}`;
+    if(doorSprites.has(key))return doorSprites.get(key);
+    const c=document.createElement("canvas");c.width=w+64;c.height=h+64;
+    const g=c.getContext("2d");g.translate(32,32);g.imageSmoothingEnabled=false;
+    const horizontal=w>=h,length=horizontal?w:h,depth=horizontal?h:w;
+    if(!horizontal){g.translate(0,h);g.rotate(-Math.PI/2);}
+    const rect=(x,y,ww,hh,color)=>{g.fillStyle=color;g.fillRect(x,y,ww,hh);};
+    // Threshold stays visible in the open passage. Each detail follows a 4px grid.
+    rect(0,depth-8,length,8,"#777b70");
+    rect(0,depth-8,length,4,"#a39b7b");
+    for(let x=16;x<length-12;x+=32)rect(x,depth-5,8,3,"#4c514c");
+    const panel=(x,pw)=>{
+      rect(x,-20,pw,depth+12,"#202e2b");
+      rect(x+4,-16,pw-8,depth+4,"#5b7068");
+      rect(x+8,-12,pw-16,8,"#819084");
+      rect(x+8,0,pw-16,Math.max(8,depth-20),"#405650");
+      for(let yy=4;yy<depth-20;yy+=8)rect(x+12,yy,Math.max(4,pw-24),3,"#263d37");
+      rect(x+8,depth-16,pw-16,4,"#8c917c");
+      rect(x+pw-12,depth/2-8,4,12,"#c4b78b");
+      for(let k=0;k<3;k++){
+        const xx=x+8+((k*20+pw)%Math.max(4,pw-20));
+        rect(xx,-8+k*12,4,4,"#a07149");rect(xx+4,-4+k*12,4,4,"#674c38");
+      }
+    };
+    if(!open){
+      if(length>128){panel(4,length/2-6);panel(length/2+2,length/2-6);}
+      else panel(4,length-8);
+    }else{
+      // Folded leaves remain beside the jambs; no solid panel covers the passage.
+      rect(4,-20,12,depth+12,"#2b423b");rect(8,-16,4,depth+4,"#8c9985");
+      if(length>128){rect(length-16,-20,12,depth+12,"#2b423b");rect(length-12,-16,4,depth+4,"#8c9985");}
+      rect(16,-16,4,depth-4,"#52695d");
+    }
+    for(const x of [-8,length]){
+      rect(x,-28,8,depth+28,"#433f32");rect(x,-28,4,depth+24,"#b7a982");
+      for(let yy=-16;yy<depth;yy+=16)rect(x,yy,4,4,"#796c51");
+    }
+    rect(-4,-28,length+8,8,"#b5a585");rect(0,-20,length,4,"#564f3c");
+    for(let x=12;x<length;x+=36)rect(x,-28,8,4,"#7e7154");
+    rect(length+1,depth/2-8,8,16,"#202b2b");
+    rect(length+3,depth/2-5,4,4,open?"#85c889":"#e2ac56");
+    doorSprites.set(key,c);return c;
+  }
+  function drawDoor(door) {
+    ctx.save();
+    if(coversActor(door.x-12,door.y-28,door.x+door.w+12,door.y+door.h,door.y+door.h))ctx.globalAlpha=.7;
+    ctx.drawImage(doorSprite(door),door.x-32,door.y-32);
+    ctx.restore();
+    ctx.font="10px monospace";ctx.textAlign="center";ctx.fillStyle=door.open?"#a5d3ad":"#e1c989";
+    ctx.fillText(door.open?"ОТКРЫТО":door.lock,door.x+door.w/2,door.y-34);
+  }
+  function drawMarks() {
+    const gate = map.exit;
+    ctx.fillStyle="#646e60";ctx.fillRect(gate.x-8,gate.y-110,20,20);ctx.fillRect(gate.x-8,gate.y+90,20,20);
+    ctx.fillStyle=state.match.gate_open?"#80b591":"#b47954";
+    if(!state.match.gate_open)for(let gy=-85;gy<90;gy+=12)ctx.fillRect(gate.x-4,gate.y+gy,8,8);
+    ctx.font="12px system-ui";ctx.textAlign="left";ctx.fillText("← ВЫХОД",gate.x+24,gate.y-94);
+    for(const door of map.doors||[]) {
+      ctx.fillStyle="#5c4c36";ctx.fillRect(door.x+6,door.y+8,18,5);ctx.fillRect(door.x+20,door.y+18,22,4);
+      ctx.fillStyle="#a49979";ctx.fillRect(door.x+6,door.y+8,6,3);
+    }
+    for (const task of map.tasks) {
+      ctx.fillStyle = state.match.tasks[task.id] >= 1 ? "#78bda8" : "#536a71";
+      ctx.fillRect(task.x - 20, task.y - 25, 40, 30);
+      ctx.fillStyle = "#182e32";
+      ctx.fillRect(task.x - 12, task.y - 19, 24, 10);
+    }
+  }
+  function staticObjects(vw, vh) {
+    const objects=[];
+    for(let cy=Math.floor((camera.y-64)/512);cy<=Math.floor((camera.y+vh+64)/512);cy++)
+      for(let cx=Math.floor((camera.x-64)/512);cx<=Math.floor((camera.x+vw+64)/512);cx++)
+        for(const poly of wallBuckets.get(`${cx},${cy}`)||[]) {
+          if(poly[0][0]<camera.x-64||poly[0][0]>camera.x+vw+64||poly[0][1]<camera.y-64||poly[0][1]>camera.y+vh+64)continue;
+          objects.push({y:Math.max(...poly.map(p=>p[1])),draw:()=>{
+            const xs=poly.map(p=>p[0]),ys=poly.map(p=>p[1]);
+            ctx.save();
+            if(coversActor(Math.min(...xs),Math.min(...ys)-24,Math.max(...xs),Math.max(...ys),Math.max(...ys)))ctx.globalAlpha=.7;
+            wall(poly);ctx.restore();
+          }});
+        }
+    for(const door of state.doors||[])if(door.x+door.w>camera.x-64&&door.x<camera.x+vw+64&&door.y+door.h>camera.y-64&&door.y<camera.y+vh+64)
+      objects.push({y:door.y+door.h,draw:()=>drawDoor(door)});
+    for(const obj of map.props||[]) if(obj.x>camera.x-150&&obj.x<camera.x+vw+150&&obj.y>camera.y-30&&obj.y<camera.y+vh+160)
+      objects.push({y:obj.y,draw:()=>prop(obj)});
+    return objects;
+  }
   function frame(t) {
     if (!running) return;
     requestAnimationFrame(frame);
@@ -386,7 +480,7 @@ export function createGame(canvas, onState, onNotice, onHello) {
     if (!state || !world) {
       ctx.fillStyle = "#c7d7d1";
       ctx.font = "18px system-ui";
-      ctx.fillText(connectionMessage, 30, 50);
+      ctx.fillText("Подключение к игре…", 30, 50);
       return;
     }
     for (const p of actors.values()) {
@@ -409,72 +503,40 @@ export function createGame(canvas, onState, onNotice, onHello) {
     ctx.save();
     ctx.scale(zoom,zoom);
     ctx.translate(-camera.x, -camera.y);
+    for(let cy=Math.floor(camera.y/512);cy<=Math.floor((camera.y+vh)/512);cy++)
+      for(let cx=Math.floor(camera.x/512);cx<=Math.floor((camera.x+vw)/512);cx++)ctx.drawImage(chunk(cx,cy),cx*512,cy*512);
+    const night=state.match.phase==="night";
+    const hx=p.sx??p.x,hy=p.sy??p.y,R=state.self.vision;
+    ctx.save();
     ctx.beginPath();
-    ctx.arc(p.sx??p.x,p.sy??p.y,state.self.vision,0,Math.PI*2);
+    ctx.rect(camera.x,camera.y,vw,vh);
+    ctx.moveTo(hx+R,hy);
+    ctx.arc(hx,hy,R,0,Math.PI*2);
+    ctx.clip("evenodd");
+    ghost=true;
+    drawMarks();
+    const still=staticObjects(vw,vh);
+    still.sort((a,b)=>a.y-b.y);
+    for(const o of still)o.draw();
+    ghost=false;
+    ctx.fillStyle=night?FOG_NIGHT:FOG_DAY;
+    ctx.fillRect(camera.x,camera.y,vw,vh);
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(hx,hy,R,0,Math.PI*2);
     ctx.clip();
-    for (
-      let cy = Math.floor(camera.y / 512);
-      cy <= Math.floor((camera.y + vh) / 512);
-      cy++
-    )
-      for (
-        let cx = Math.floor(camera.x / 512);
-        cx <= Math.floor((camera.x + vw) / 512);
-        cx++
-      )
-        ctx.drawImage(chunk(cx, cy), cx * 512, cy * 512);
-    const gate = map.exit;
-    ctx.fillStyle="#646e60";ctx.fillRect(gate.x-8,gate.y-110,20,20);ctx.fillRect(gate.x-8,gate.y+90,20,20);
-    ctx.fillStyle=state.match.gate_open?"#80b591":"#b47954";
-    if(!state.match.gate_open)for(let gy=-85;gy<90;gy+=12)ctx.fillRect(gate.x-4,gate.y+gy,8,8);
-    ctx.font="12px system-ui";ctx.textAlign="left";ctx.fillText("← ВЫХОД",gate.x+24,gate.y-94);
-    for(const door of map.doors||[]) {
-      ctx.fillStyle="#5c4c36";ctx.fillRect(door.x+6,door.y+8,18,5);ctx.fillRect(door.x+20,door.y+18,22,4);
-      ctx.fillStyle="#a49979";ctx.fillRect(door.x+6,door.y+8,6,3);
-    }
-    for (const task of map.tasks) {
-      ctx.fillStyle = state.match.tasks[task.id] >= 1 ? "#78bda8" : "#536a71";
-      ctx.fillRect(task.x - 20, task.y - 25, 40, 30);
-      ctx.fillStyle = "#182e32";
-      ctx.fillRect(task.x - 12, task.y - 19, 24, 10);
-    }
-    const objects=[];
-    for(let cy=Math.floor((camera.y-64)/512);cy<=Math.floor((camera.y+vh+64)/512);cy++)
-      for(let cx=Math.floor((camera.x-64)/512);cx<=Math.floor((camera.x+vw+64)/512);cx++)
-        for(const poly of wallBuckets.get(`${cx},${cy}`)||[]) {
-          if(poly[0][0]<camera.x-64||poly[0][0]>camera.x+vw+64||poly[0][1]<camera.y-64||poly[0][1]>camera.y+vh+64)continue;
-          objects.push({y:Math.max(...poly.map(p=>p[1])),draw:()=>{
-            const xs=poly.map(p=>p[0]),ys=poly.map(p=>p[1]);
-            ctx.save();
-            if(coversActor(Math.min(...xs),Math.min(...ys)-24,Math.max(...xs),Math.max(...ys),Math.max(...ys)))ctx.globalAlpha=.7;
-            wall(poly);ctx.restore();
-          }});
-        }
-    for(const obj of map.props||[]) if(obj.x>camera.x-150&&obj.x<camera.x+vw+150&&obj.y>camera.y-30&&obj.y<camera.y+vh+160)
-      objects.push({y:obj.y,draw:()=>prop(obj)});
-
+    for(let cy=Math.floor(camera.y/512);cy<=Math.floor((camera.y+vh)/512);cy++)
+      for(let cx=Math.floor(camera.x/512);cx<=Math.floor((camera.x+vw)/512);cx++)ctx.drawImage(chunk(cx,cy),cx*512,cy*512);
+    drawMarks();
+    const objects=staticObjects(vw,vh);
     for(const a of actors.values())objects.push({y:a.sy,draw:()=>actor(a,t)});
     objects.sort((a, b) => a.y - b.y);
     for (const o of objects) o.draw();
-    // Loot stays readable. Foreground scenery fades slightly over actors.
     for(const i of state.items)item(i);
     for(const a of actors.values())speech(a);
     ctx.restore();
-    const px = ((p.sx ?? p.x) - camera.x)*zoom,
-      py = ((p.sy ?? p.y) - camera.y)*zoom,
-      vision = state.self.vision*zoom;
-    const fog = ctx.createRadialGradient(px, py, vision * 0.65, px, py, vision);
-    fog.addColorStop(0, "#08111700");
-    fog.addColorStop(1, "#081117f2");
-    ctx.fillStyle = fog;
-    ctx.fillRect(0, 0, w, h);
-    if (state.match.phase === "night") {
-      ctx.fillStyle = "#071c3b35";
-      ctx.fillRect(0, 0, w, h);
-    }
     if(t<hurtUntil){ctx.fillStyle=`rgba(190,20,27,${.28*(hurtUntil-t)/1000})`;ctx.fillRect(0,0,w,h);}
     if(t<hitUntil){ctx.fillStyle="#f7e6b6";ctx.font="bold 18px system-ui";ctx.textAlign="center";ctx.fillText(hitLabel,w/2,h/2-60);}
-    // One cached canvas: no ray casting or thousands of draw calls each frame.
     ctx.fillStyle="#111e25dd";ctx.fillRect(w-172,12,160,120);
     if(mini)ctx.drawImage(mini,w-172,12,160,120);
     ctx.fillStyle = "#e5bf64";

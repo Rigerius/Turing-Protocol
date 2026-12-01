@@ -4,7 +4,7 @@ import { createGame, itemSprite } from "./game";
 import "./style.css";
 const labels = {
   medkit: "Аптечка",
-  food: "Консервы",
+  food: "Консервы", water: "Вода", bandage: "Бинты", keycard: "Ключ-карта",
   armor: "Бронежилет",
   knife: "Нож",
   key: "Ключ",
@@ -72,44 +72,45 @@ function App() {
     <main className="landing">
       <header>
         <b className="brand">T / P</b>
-        <span>ПРОТОКОЛ ТЬЮРИНГА</span>
-        <small>МНОГОПОЛЬЗОВАТЕЛЬСКАЯ ИГРА</small>
+        <span>Turing Protocol</span>
+        <small>ЗАБРОШЕННАЯ · ЛАБОРАТОРИЯ</small>
       </header>
       <div className="landing-grid">
         <section>
-          <div className="eyebrow">ЛЮДИ И ИСКУССТВЕННЫЙ ИНТЕЛЛЕКТ</div>
+          <div className="eyebrow">СЕКТОР 404 / СЕКРЕТНЫЙ ПРОЕКТ ПРАВИТЕЛЬСТВА</div>
           <h1>
             Не каждый
             <br />
             здесь человек.
           </h1>
           <p className="intro">
-            Исследуйте карту, находите снаряжение и соберите четыре ключа.
-            Днём готовьтесь к опасности, ночью выбирайте, кому доверять.
+            Исследуйте заброшенный комплекс. Собирайте оружие и еду. Выживите среди
+            других игроков, чьи намерения не всегда совпадают с вашими. Отыщите четыре
+            ключа и сбегите наружу.
           </p>
           <div className="suit">
             <span role="img" aria-label="Персонаж в защитном костюме" style={{display:"block",width:120,height:120,flexShrink:0,background:"url(/static/characters_idle.png) 0 0 / 400% 200%",imageRendering:"pixelated"}} />
             <div>
               <b>
-                Одинаковые костюмы.
+                Среди живых игроков затесались агенты.
                 <br />
-                Разные намерения.
+                И их цель отличается от вашей.
               </b>
               <p>
-                Днём агенты скрываются среди людей.
+                Днем все усиленно ищут ресурсы для выживания.
                 <br />
-                Ночью доверие становится риском.
+                Ночью агенты начинают нападать на остальных.
               </p>
             </div>
           </div>
           <div className="facts">
-            <span>01 / ИССЛЕДУЙТЕ</span>
-            <span>02 / СОБЕРИТЕ КЛЮЧИ</span>
-            <span>03 / СБЕГИТЕ</span>
+            <span>01 / ИССЛЕДУЙТЕ ЗАБРОШЕННЫЙ КОМПЛЕКС</span>
+            <span>02 / БОРИТЕСЬ ЗА ВЫЖИВАНИЕ</span>
+            <span>03 / СОБЕРИТЕ КЛЮЧИ И СБЕГИТЕ</span>
           </div>
         </section>
         <section className="card">
-          <div className="eyebrow">ВАШ АККАУНТ</div>
+          <div className="eyebrow">ПРОПУСК В КОМПЛЕКС</div>
           {loading ? (
             <p>Загрузка…</p>
           ) : user ? (
@@ -117,8 +118,8 @@ function App() {
               <h2>{user.username}</h2>
               <p>
                 {user.admin
-                  ? "Отдельная тестовая партия с настройками."
-                  : "До четырёх игроков в партии. Подбор происходит автоматически. До завершения партии вы возвращаетесь в неё."}
+                  ? "Создает отдельную комнату для себя."
+                  : "Данные об игроке"}
               </p>
               <div className="stats">
                 <span>
@@ -132,7 +133,7 @@ function App() {
                 </span>
               </div>
               <button className="primary" onClick={() => setPlaying(true)}>
-                Играть
+                {user.admin ? "ОТКРЫТЬ DEBUG" : "ИГРАТЬ"} →
               </button>
               <button
                 className="text"
@@ -146,7 +147,7 @@ function App() {
             </>
           ) : (
             <form onSubmit={submit}>
-              <h2>{register ? "Регистрация" : "Вход в аккаунт"}</h2>
+              <h2>{register ? "Регистрация" : "Авторизация"}</h2>
               <label>
                 Имя
                 <input
@@ -195,8 +196,8 @@ function App() {
         </section>
       </div>
       <footer>
-        WASD или удержание мыши — движение · E — взаимодействие · 1–6 —
-        использовать предмет · F / пробел — удар ножом
+        WASD / стрелки / удержание мыши — движение · E — взаимодействие · 1–6 —
+        выбрать предмет · F / пробел — удар ножом · H — спрятаться
       </footer>
     </main>
   );
@@ -205,14 +206,15 @@ function Game({ user, back }) {
   const canvas = useRef(),
     game = useRef();
   const [state, setState] = useState(null),
+    [selected, setSelected] = useState(0),
     [notice, setNotice] = useState(""),
     [hello, setHello] = useState(null),
     [text, setText] = useState(""),
     [humans, setHumans] = useState(1),
     [bots, setBots] = useState(2),
-    [settings, setSettings] = useState({day_seconds:180,night_seconds:180,day_vision:640,night_vision:200,knife_damage:25,monster_damage:25,knife_cooldown:1.2,monster_cooldown:25});
+    [settings, setSettings] = useState({day_seconds:180,night_seconds:60,day_vision:400,night_vision:200,knife_damage:25,monster_damage:25,knife_cooldown:1.2,monster_cooldown:2.5});
   useEffect(() => {
-    game.current = createGame(canvas.current, setState, setNotice, setHello);
+    game.current = createGame(canvas.current, setState, setNotice, setHello, setSelected);
     return () => game.current.destroy();
   }, []);
   const phase = state?.match.phase;
@@ -227,8 +229,8 @@ function Game({ user, back }) {
         </button>
         <span>
           {user.admin
-            ? "ТЕСТОВЫЙ РЕЖИМ"
-            : "ПРОТОКОЛ ТЬЮРИНГА"}
+            ? "DEBUG / ИЗОЛИРОВАННАЯ ПАРТИЯ"
+            : "Turing Protocol / GAME"}
         </span>
         <b className={"clock " + phase}>
           {{
@@ -236,7 +238,11 @@ function Game({ user, back }) {
             night: "НОЧЬ",
             finished: "ФИНИШ",
             day: "ДЕНЬ",
-          }[phase] || "СВЯЗЬ"}{" "}
+          }[phase] || "СВЯЗЬ"}
+          {(phase === "day" || phase === "night") && state?.match.day
+            ? " " + state.match.day
+            : ""}
+          {"  ·  "}
           {minute}:{seconds}
         </b>
         <button onClick={back}>Меню</button>
@@ -244,21 +250,22 @@ function Game({ user, back }) {
       <div className="play-grid">
         <section className="field">
           <canvas ref={canvas} tabIndex="0" />
-          {phase==="loading" && <div className="outcome" style={{background:"#101b22",zIndex:20}}><h2>{state.match.remaining?`Начало через ${state.match.remaining}`:"Подготовка игры…"}</h2><p>Подготовка партии. Ожидать других игроков не нужно.</p></div>}
+          {phase==="loading" && <div className="outcome" style={{background:"#101b22",zIndex:20}}><h2>{state.match.remaining?`Начало через ${state.match.remaining}`:"Подключение участников…"}</h2><p>Персонажи появятся одновременно. Модель может подключиться позже.</p></div>}
           <div className="field-top">
             <span className="badge">
               {state?.self.name || "Сигнал активен"}
             </span>
-            
+            <span className="badge">{state?.match.count || 0} участников</span>
           </div>
           <div className="field-bottom">
             <span>WASD / мышь</span>
-            <button onClick={() => game.current?.interact()}>
+            <button onClick={() => game.current.interact()}>
               E · Взаимодействовать
             </button>
-            <button disabled={phase!=="night" || state?.self.attack_remaining>0} onClick={()=>game.current?.attack()}>F · Удар {state?.self.attack_remaining>0?state.self.attack_remaining.toFixed(1)+" с":""}</button>
+            <button disabled={phase!=="night" || state?.self.attack_remaining>0} onClick={()=>game.current.attack()}>F · Удар {state?.self.attack_remaining>0?state.self.attack_remaining.toFixed(1)+" с":""}</button>
+            <button onClick={()=>send({type:"hide"})}>H · {state?.self.hidden?"Выйти":"Спрятаться"}</button>
           </div>
-          {state?.self.escaped && phase!=="finished" && <div className="spectator badge">Вы спаслись. Следующая партия станет доступна после завершения текущей.</div>}
+          {state?.self.escaped && phase!=="finished" && <div className="spectator badge">Вы спаслись. Наблюдаете за воротами — ждём остальных.</div>}
           {state?.self.hidden && <div className="spectator badge">Вы в укрытии · H — выйти</div>}
           {(state?.self.health <= 0 || phase === "finished") && (
             <div className="outcome">
@@ -270,7 +277,6 @@ function Game({ user, back }) {
                     : "Партия завершена"}
               </h2>
               <p>{state.match.message}</p>
-              <p>{phase === "finished" ? "Можно присоединиться к следующей партии." : "Вы остаётесь в этой партии до её завершения. Выход в меню не освобождает место."}</p>
               <button onClick={back}>Вернуться в меню</button>
             </div>
           )}
@@ -288,10 +294,27 @@ function Game({ user, back }) {
             <progress value={state?.self.health || 0} max="100" />
             <div className="health"><span>Выносливость</span><b>{Math.ceil(state?.self.stamina??100)} / 100</b></div>
             <progress className="stamina" value={state?.self.stamina??100} max="100" />
-            <p className="muted">Консервы: +45 выносливости. Отдых её не восстанавливает. При усталости скорость и обзор уменьшаются.</p>
           </section>
           <section>
-            <div className="eyebrow">ЦЕЛЬ ПАРТИИ</div>
+            <div className="eyebrow">ИНВЕНТАРЬ</div>
+            <div className="inventory">
+              {Array.from({length:6},(_,i)=>{
+                const item=state?.self.inventory[i];
+                return <div key={i} className={selected===i?"selected":""}>
+                  <button onClick={()=>setSelected(i)} title={item?.door||labels[item?.kind]||"Пусто"}>
+                    <small>{i+1}</small>
+                    {item?<><img src={itemSprite(item.kind).toDataURL()} width="32" height="32" alt=""/><span>{labels[item.kind]}{item.door?` ${item.door}`:""}</span><b>×{item.count||1}</b></>:"—"}
+                  </button>
+                </div>;
+              })}
+            </div>
+            <div className="inventory-actions">
+              <button disabled={!state?.self.inventory[selected]} onClick={()=>send({type:"use",id:state.self.inventory[selected].id})}>Использовать</button>
+              <button disabled={!state?.self.inventory[selected]} onClick={()=>send({type:"drop",id:state.self.inventory[selected].id})}>Выбросить</button>
+            </div>
+          </section>
+          <section>
+            <div className="eyebrow">СТАТУС ИГРЫ</div>
             <h3>Найдите четыре ключа</h3>
             <div className="keys">
               {[1, 2, 3, 4].map((i) => (
@@ -303,45 +326,11 @@ function Game({ user, back }) {
                 </span>
               ))}
             </div>
-            <p className="muted">
-              Ключи общие для команды. Ворота находятся на западе, по центру карты.
-            </p>
             <p className="notice">{notice || state?.match.message}</p>
-          </section>
-          <section>
-            <div className="eyebrow">ИНВЕНТАРЬ · 6 СЛОТОВ</div>
-            <div className="inventory">
-              {Array.from({ length: 6 }, (_, i) => {
-                const item = state?.self.inventory[i];
-                return (
-                  <div key={i}>
-                    <small>{i + 1}</small>
-                    {item ? (
-                      <>
-                        <button
-                          onClick={() => send({ type: "use", id: item.id })}
-                        >
-                          <img src={itemSprite(item.kind).toDataURL()} width="32" height="32" style={{imageRendering:"pixelated",verticalAlign:"middle"}} alt="" />{labels[item.kind]}
-                        </button>
-                        <button
-                          className="drop"
-                          title="Выбросить"
-                          onClick={() => send({ type: "drop", id: item.id })}
-                        >
-                          ↓
-                        </button>
-                      </>
-                    ) : (
-                      <span>—</span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
           </section>
           {user.admin && (
             <section className="debug">
-              <div className="eyebrow">НАСТРОЙКИ ТЕСТОВОЙ ПАРТИИ</div>
+              <div className="eyebrow">ПЕСОЧНИЦА</div>
               <label>
                 Людей
                 <input
@@ -387,19 +376,11 @@ function Game({ user, back }) {
             </section>
           )}
           <section>
-            <div className="eyebrow">СКАЗАТЬ РЯДОМ</div>
+            <div className="eyebrow">ОБЩЕНИЕ</div>
             <form className="chat" onSubmit={e=>{e.preventDefault(); if(text.trim())send({type:"say",text});setText("");}}>
-              <input placeholder="Короткая реплика над головой" maxLength="100" value={text} onChange={e=>setText(e.target.value)} disabled={!state || state.self.health<=0 || state.self.escaped || state.self.hidden || phase==="finished"}/>
+              <input placeholder="Текст" maxLength="100" value={text} onChange={e=>setText(e.target.value)} disabled={!state || state.self.health<=0 || state.self.escaped || state.self.hidden || phase==="finished"}/>
               <button>↑</button>
             </form>
-            <p className="muted">Реплика видна рядом 6 секунд. Новая — раз в 5 секунд.</p>
-          </section>
-          <section>
-            <div className="eyebrow">УКРЫТИЯ</div>
-            <p className="muted">E — открыть / закрыть шкаф или взять предмет. H — спрятаться в открытом шкафу или выйти из него. При входе шкаф закрывается. Если его откроют — вас обнаружат.</p>
-            {state?.shelters?.filter(o=>o.sprite==="locker" && Math.hypot(o.x-state.self.x,o.y-state.self.y)<85).map(o=><button key={o.id} onClick={()=>send({type:"interact",id:o.id})}>{o.open?"Закрыть шкаф":"Открыть шкаф"}</button>)}
-            <button onClick={()=>send({type:"hide"})}>H · {state?.self.hidden?"Выйти":"Спрятаться"}</button>
-            <p className="muted">Бой доступен ночью. Броня поглощает урон и расходуется. Для победы нужно выйти за западные ворота.</p>
           </section>
         </aside>
       </div>

@@ -1,5 +1,6 @@
 """Одна геометрия у сервера и навигации: прямоугольники и треугольные тайлы."""
 
+import copy
 import json
 import math
 import random
@@ -7,7 +8,7 @@ from collections import deque
 from pathlib import Path
 
 MAP_PATH = Path(__file__).parent / "static/map_2.json"
-PLAYER_HITBOX_WIDTH, PLAYER_HITBOX_HEIGHT = 30, 12
+PLAYER_HITBOX_WIDTH, PLAYER_HITBOX_HEIGHT = 36, 12
 
 
 def actors_overlap(x, y, ox, oy):
@@ -77,6 +78,33 @@ class World:
                 if c[0] % 12 == 7 and c[1] % 12 == 7
             ]
 
+        self._card_accessible=self.fork()._reachable_cells(self._spawn_cell)
+
+    def fork(self):
+        result=copy.copy(self)
+        result._solid_cache={}
+        result._nav_edges={}
+        result.set_open_doors(set())
+        return result
+
+    def set_open_doors(self, opened):
+        self.opened_doors=set(opened)
+        self.door_cells={}
+        for door in self.map.get("doors",[]):
+            if not door.get("lock") or door["lock"] in self.opened_doors: continue
+            x,y,w,h=door["x"],door["y"],door["w"],door["h"]
+            poly=[(x,y),(x+w,y),(x+w,y+h),(x,y+h)]
+            for r in range(y//32,(y+h-1)//32+1):
+                for c in range(x//32,(x+w-1)//32+1):
+                    self.door_cells.setdefault((c,r),[]).append(poly)
+        self._solid_cache={}
+        self._nav_edges={}
+
+    def indoor(self,x,y):
+        c,r=int(x//32),int(y//32)
+        if not (0<=c<self.cols and 0<=r<self.rows): return False
+        return self.map["layers"][1]["data"][r*self.cols+c]==2
+
     def center(self, cell):
         return ((cell[0] + 0.5) * self.tile, (cell[1] + 0.5) * self.tile)
 
@@ -104,7 +132,7 @@ class World:
                 poly = self.polygons.get((c, r))
                 if poly and polygon_overlap(rect, poly):
                     return True
-                if any(polygon_overlap(rect, prop) for prop in self.prop_cells.get((c,r), [])):
+                if any(polygon_overlap(rect, prop) for prop in self.prop_cells.get((c,r), []) + getattr(self,"door_cells",{}).get((c,r), [])):
                     return True
         return False
 
@@ -139,6 +167,7 @@ class World:
         for c,r in set(cells):
             polygons=[] if walls_only else list(self.prop_cells.get((c,r),()))
             if (c,r) in self.polygons: polygons.append(self.polygons[c,r])
+            polygons.extend(getattr(self,"door_cells",{}).get((c,r),[]))
             for poly in polygons:
                 if id(poly) in checked: continue
                 checked.add(id(poly))
@@ -202,7 +231,9 @@ class World:
             w, h = max(1, obj.get("w",tile)//tile), max(1,obj.get("h",tile)//tile)
             for r in range(max(0,y),min(rows,y+h)):
                 for c in range(max(0,x),min(cols,x+w)):
-                    if kind == "ground": ground[r*cols+c] = {"grass":0,"path":1,"floor":2}[obj["texture"]]
+                    if kind == "ground":
+                        if obj["texture"]!="path" or ground[r*cols+c]!=2:
+                            ground[r*cols+c] = {"grass":0,"path":1,"floor":2}[obj["texture"]]
                     elif kind in ("wall", "door", "triangle"):
                         walls[r*cols+c] = 0 if kind == "door" else obj.get("tile",1)
                     elif kind == "building":
@@ -230,7 +261,7 @@ class World:
         counts=self.map.get("loot", {"key":4,"knife":12,"medkit":16,"food":26,"armor":8})
         items=[]
         for kind, count in counts.items():
-            if kind not in ("key","knife","medkit","food","armor"): continue
+            if kind not in ("key","knife","medkit","bandage","food","water","armor"): continue
             for n in range(count):
                 candidates = spots
                 if kind == "key":
@@ -244,6 +275,14 @@ class World:
                                 and math.dist((x,y),o.get("access",[o["x"],o["y"]])) < 40),None)
                 if cabinet and kind != "key": item["container"] = cabinet["id"]
                 items.append(item)
+        # All access cards spawn in the area reachable with EVERY lock closed.
+        # Thus no card can be trapped behind its own door or a dependency cycle.
+        accessible=self._card_accessible
+        card_spots=[point for point in spots if (int(point[0]//32),int(point[1]//32)) in accessible]
+        for lock in sorted({d["lock"] for d in self.map.get("doors",[]) if d.get("lock")}):
+            point=next((q for q in card_spots if all(math.dist(q,(i["x"],i["y"]))>=24 for i in items)),None)
+            if point is None: raise ValueError("No accessible keycard spawn")
+            items.append({"id":"card-"+lock,"kind":"keycard","door":lock,"x":point[0],"y":point[1]})
         return items
 
     def spawn(self, actors=()):
