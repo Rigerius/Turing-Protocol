@@ -483,3 +483,16 @@ progress {
 .inventory span {font-size:11px;overflow-wrap:anywhere;}
 .inventory-actions {display:flex;gap:6px;margin-top:10px;}
 .inventory-actions button {flex:1;padding:8px 4px;font-size:12px;}
+
+.lobby{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:radial-gradient(circle at 50% 40%,#16303a 0,#0a1317 70%);text-align:center}
+.lobby-card{display:grid;gap:14px;justify-items:center;padding:24px;max-width:480px}
+.lobby-ring{position:relative;width:280px;height:280px}
+.lobby-ring svg{position:absolute;inset:0;transform:rotate(-90deg)}
+.lobby-ring .track{fill:none;stroke:#1d343c;stroke-width:6}
+.lobby-ring .bar{fill:none;stroke:#b7e5d4;stroke-width:6;stroke-linecap:round;transition:stroke-dashoffset .12s linear;filter:drop-shadow(0 0 8px #b7e5d488)}
+.lobby-ring .pulse{position:absolute;inset:20px;border-radius:50%;border:1px solid #b7e5d455;animation:lobbyPulse 2.4s ease-out infinite}
+.lobby-time{position:absolute;inset:0;display:grid;place-items:center;font:600 64px/1 ui-monospace,monospace;font-variant-numeric:tabular-nums;letter-spacing:.04em;color:#eef6f1;text-shadow:0 0 18px #7fcfb355}
+@keyframes lobbyPulse{0%{transform:scale(.9);opacity:.8}100%{transform:scale(1.18);opacity:0}}
+.lobby-slots{display:flex;gap:12px}
+.lobby-slots span{width:44px;height:44px;border-radius:50%;border:2px solid #2c4a52;background:#0d1a1f;transition:all .35s}
+.lobby-slots span.on{border-color:#b7e5d4;background:radial-gradient(circle,#b7e5d4,#4f8f80);box-shadow:0 0 16px #7fcfb3aa;transform:scale(1.08)}

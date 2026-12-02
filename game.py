@@ -2,6 +2,7 @@
 
 import math
 import os
+import random
 import time
 from dataclasses import dataclass, field
 from map_utils import World, actors_overlap
@@ -12,6 +13,7 @@ STACKABLE = {"food", "water", "medkit", "bandage"}
 STAMINA_PER_PIXEL = 0.6 / SPEED
 DAY_SECONDS = max(10, int(os.getenv("DAY_SECONDS", "180")))
 NIGHT_SECONDS = max(10, int(os.getenv("NIGHT_SECONDS", "60")))
+LOBBY_SECONDS = max(10, int(os.getenv("LOBBY_SECONDS", "120")))
 world = World()
 
 
@@ -45,6 +47,7 @@ class Player:
     hit_result: str = ""
     last_hit: float = -100
     attacker: int | None = None
+    lobby_at: float = 0
 
     @property
     def speed(self):
@@ -153,6 +156,14 @@ class GameRoom:
                 p=self.add("agent")
                 p.agent_slot=slot
 
+    def shuffle_names(self):
+        if self.debug:
+            return
+        numbers = list(range(1, len(self.players) + 1))
+        random.shuffle(numbers)
+        for p, n in zip(self.players.values(), numbers):
+            p.name = f"Игрок {n}"
+
     def configure(self, values):
         if not self.debug or not isinstance(values, dict):
             return
@@ -254,7 +265,10 @@ class GameRoom:
                      and (not i.get("container") or self.lockers.get(i["container"],False))],
             "match":{**self.clock(),"id":self.id,"keys":sorted(self.keys),"gate_open":self.gate_open,
                      "tasks":self.tasks,"message":self.message,"count":len(self.players),
-                     "won":p.id in self.winners,"end_reason":self.end_reason,"debug":self.debug},
+                     "won":p.id in self.winners,"end_reason":self.end_reason,"debug":self.debug,
+                     "limit":LOBBY_SECONDS,
+                     "waited":round(max(0,time.monotonic()-p.lobby_at),1) if p.lobby_at and not self.started else 0,
+                     "lobby_count":sum(q.kind=="human" for q in self.players.values())},
         }
         if self.debug:
             result["settings"] = dict(self.settings)

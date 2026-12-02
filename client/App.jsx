@@ -202,6 +202,43 @@ function App() {
     </main>
   );
 }
+const LOBBY_TEXT = "Сейчас недостаточно игроков онлайн. Попробуйте позже.";
+const SLOTS = 4;
+function Lobby({ match, back }) {
+  const anchor = useRef({ w: match.waited, t: performance.now() });
+  const [, redraw] = useState(0);
+  useEffect(() => { anchor.current = { w: match.waited, t: performance.now() }; }, [match.waited]);
+  useEffect(() => { const id = setInterval(() => redraw((n) => n + 1), 100); return () => clearInterval(id); }, []);
+  const limit = match.limit || 120;
+  const waited = Math.min(limit, anchor.current.w + (performance.now() - anchor.current.t) / 1000);
+  const m = Math.floor(waited / 60),
+    s = String(Math.floor(waited % 60)).padStart(2, "0");
+  const count = Math.min(SLOTS, match.lobby_count || 0);
+  const C = 2 * Math.PI * 120;
+  return (
+    <div className="lobby">
+      <div className="lobby-card">
+        <div className="eyebrow">СЕКТОР 04 / ОЖИДАНИЕ ГРУППЫ</div>
+        <div className="lobby-ring">
+          <i className="pulse" />
+          <svg viewBox="0 0 280 280">
+            <circle className="track" cx="140" cy="140" r="120" />
+            <circle className="bar" cx="140" cy="140" r="120" strokeDasharray={C} strokeDashoffset={C * (1 - waited / limit)} />
+          </svg>
+          <div className="lobby-time">{m}:{s}</div>
+        </div>
+        <h2>Игроков: {count} из {SLOTS}</h2>
+        <div className="lobby-slots">
+          {Array.from({ length: SLOTS }, (_, i) => (
+            <span key={i} className={i < count ? "on" : ""} />
+          ))}
+        </div>
+        <p className="muted">Партия начнётся, когда соберётся вся группа. Если этого не случится за {Math.round(limit / 60)} мин, лобби закроется.</p>
+        <button onClick={back}>Выйти из лобби</button>
+      </div>
+    </div>
+  );
+}
 function Game({ user, back }) {
   const canvas = useRef(),
     game = useRef();
@@ -213,6 +250,10 @@ function Game({ user, back }) {
     [humans, setHumans] = useState(1),
     [bots, setBots] = useState(2),
     [settings, setSettings] = useState({day_seconds:180,night_seconds:60,day_vision:400,night_vision:200,knife_damage:25,monster_damage:25,knife_cooldown:1.2,monster_cooldown:2.5});
+  const [kicked, setKicked] = useState("");
+  useEffect(() => {
+    if (notice === LOBBY_TEXT) setKicked(notice);
+  }, [notice]);
   useEffect(() => {
     game.current = createGame(canvas.current, setState, setNotice, setHello, setSelected);
     return () => game.current.destroy();
@@ -234,6 +275,7 @@ function Game({ user, back }) {
         </span>
         <b className={"clock " + phase}>
           {{
+            lobby: "ЛОББИ",
             loading: "ПОДГОТОВКА",
             night: "НОЧЬ",
             finished: "ФИНИШ",
@@ -250,6 +292,8 @@ function Game({ user, back }) {
       <div className="play-grid">
         <section className="field">
           <canvas ref={canvas} tabIndex="0" />
+          {phase==="lobby" && !kicked && state && <Lobby match={state.match} back={back} />}
+          {kicked && <div className="lobby"><div className="lobby-card"><h2>Лобби закрыто</h2><p>{kicked}</p><button onClick={back}>В меню</button></div></div>}
           {phase==="loading" && <div className="outcome" style={{background:"#101b22",zIndex:20}}><h2>{state.match.remaining?`Начало через ${state.match.remaining}`:"Подключение участников…"}</h2><p>Персонажи появятся одновременно. Модель может подключиться позже.</p></div>}
           <div className="field-top">
             <span className="badge">

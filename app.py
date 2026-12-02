@@ -16,7 +16,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, HTTPExcept
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
-from game import GameRoom, world
+from game import GameRoom, world, LOBBY_SECONDS
 from database import save_snapshot
 
 TOKEN = (
@@ -84,8 +84,34 @@ async def persist(room):
         await asyncio.to_thread(save_snapshot, room.id, copy.deepcopy(room.snapshot()))
 
 
+LOBBY_TEXT = "Сейчас недостаточно игроков онлайн. Попробуйте позже."
+
+
+async def expire_lobbies():
+    now = time.monotonic()
+    for room in list(rooms.values()):
+        if room.debug or room.finished or is_started(room):
+            continue
+        for p in humans(room):
+            if p.ws is None or not p.lobby_at or now - p.lobby_at < LOBBY_SECONDS:
+                continue
+            ws, p.lobby_at = p.ws, 0
+            for conn in list(connections.values()):
+                if conn["room"] is room and conn["actor"] == p.id:
+                    conn["final"] = True
+                    q = conn["queue"]
+                    while not q.empty():
+                        q.get_nowait()
+                    q.put_nowait({"type": "notice", "message": LOBBY_TEXT})
+            await asyncio.sleep(0.3)
+            with contextlib.suppress(Exception):
+                await ws.close(1000)
+
+
 async def maintenance():
     while True:
+        with contextlib.suppress(Exception):
+            await expire_lobbies()
         for room in list(rooms.values()):
             try:
                 await persist(room)
@@ -111,6 +137,8 @@ async def loop():
             continue
         # Медленный клиент получает последнюю копию, не очередь устаревших кадров.
         for conn in list(connections.values()):
+            if conn.get("final"):
+                continue
             room = conn["room"]
             p = room.players.get(conn["actor"])
             if p:
@@ -291,6 +319,8 @@ async def socket(ws: WebSocket):
                 )
                 if not p:
                     p = room.add(user_id=user["id"])
+                    if not room.debug and not is_started(room):
+                        p.lobby_at = time.monotonic()
                     for old in getattr(room, "saved_players", []):
                         if old["user_id"] == user["id"]:
                             for key in (
@@ -309,6 +339,7 @@ async def socket(ws: WebSocket):
                     if len(humans(room)) >= HUMANS_PER_ROOM:
                         room.start()
                         room.prepare_start()
+                        room.shuffle_names()
                     else:
                         set_waiting_message(room)
         else:
